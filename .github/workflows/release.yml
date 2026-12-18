@@ -312,6 +312,7 @@ jobs:
           echo "Uploaded ${#ASSETS[@]} Windows assets"
 
       - name: 📤 Build and upload Windows updater manifests
+        if: needs.prepare-release.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_PUBLISH: ${{ needs.prepare-release.outputs.publish }}
@@ -985,6 +986,7 @@ jobs:
           echo "Uploaded ${#ASSETS[@]} Linux assets"
 
       - name: 📤 Build and upload Linux updater manifests
+        if: needs.prepare-release.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_PUBLISH: ${{ needs.prepare-release.outputs.publish }}
