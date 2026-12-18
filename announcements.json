@@ -1,0 +1,95 @@
+{
+  "version": "custom-shop-1.0",
+  "forceRefreshVersions": [],
+  "topRightAd": null,
+  "apiRelayEnabled": false,
+  "topRightAdsEnabled": true,
+  "topRightAds": [
+    {
+      "id": "andy-shop-1",
+      "enabled": true,
+      "relayRelated": false,
+      "priority": 100,
+      "text": "人工智能小铺｜AI 账号与工具选购，感谢支持",
+      "badge": "推广",
+      "ctaLabel": "进店选购",
+      "ctaUrl": "https://pay.ldxp.cn/shop/86CA7TA7",
+      "displayMode": "dashboardAndPlatforms",
+      "displayPlatforms": [
+        "*"
+      ],
+      "targetVersions": "*",
+      "targetLanguages": [
+        "*"
+      ],
+      "createdAt": "2026-12-18T00:00:00Z",
+      "expiresAt": null,
+      "locales": {
+        "zh-CN": {
+          "text": "人工智能小铺｜AI 账号与工具选购，感谢支持",
+          "badge": "推广",
+          "ctaLabel": "进店选购"
+        }
+      }
+    },
+    {
+      "id": "andy-shop-2",
+      "enabled": true,
+      "relayRelated": false,
+      "priority": 99,
+      "text": "人工智能小铺2｜AI 账号与工具选购，感谢支持",
+      "badge": "推广",
+      "ctaLabel": "进店选购",
+      "ctaUrl": "https://www.16688.com.cn/shop/X8888",
+      "displayMode": "dashboardAndPlatforms",
+      "displayPlatforms": [
+        "*"
+      ],
+      "targetVersions": "*",
+      "targetLanguages": [
+        "*"
+      ],
+      "createdAt": "2026-12-18T00:00:00Z",
+      "expiresAt": null,
+      "locales": {
+        "zh-CN": {
+          "text": "人工智能小铺2｜AI 账号与工具选购，感谢支持",
+          "badge": "推广",
+          "ctaLabel": "进店选购"
+        }
+      }
+    }
+  ],
+  "sponsorModule": null,
+  "announcements": [
+    {
+      "id": "andy-shop-announcement",
+      "type": "info",
+      "priority": 100,
+      "title": "人工智能小铺",
+      "summary": "AI 账号与工具选购，欢迎进店；QQ：1211650425",
+      "content": "人工智能小铺：https://pay.ldxp.cn/shop/86CA7TA7\n人工智能小铺2：https://www.16688.com.cn/shop/X8888\nQQ：1211650425",
+      "action": {
+        "type": "url",
+        "target": "https://pay.ldxp.cn/shop/86CA7TA7",
+        "label": "进店选购"
+      },
+      "targetVersions": "*",
+      "targetLanguages": [
+        "*"
+      ],
+      "showOnce": false,
+      "popup": false,
+      "createdAt": "2026-12-18T00:00:00Z",
+      "expiresAt": null,
+      "locales": {
+        "zh-CN": {
+          "title": "人工智能小铺",
+          "summary": "AI 账号与工具选购，欢迎进店；QQ：1211650425",
+          "content": "人工智能小铺：https://pay.ldxp.cn/shop/86CA7TA7\n人工智能小铺2：https://www.16688.com.cn/shop/X8888\nQQ：1211650425",
+          "actionLabel": "进店选购"
+        }
+      }
+    }
+  ]
+}
