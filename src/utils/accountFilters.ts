@@ -117,7 +117,7 @@ export function buildAccountTierCounts(
 
     const verificationStatus = accountVerificationReason(account, verificationStatusMap)
     if (isAccountVerificationRequired(account, verificationStatusMap)) counts.VERIFICATION_REQUIRED++
-    else if (verificationStatus === 'tos_violation') counts.TOS_VIOLATION++
+    if (verificationStatus === 'tos_violation') counts.TOS_VIOLATION++
   }
 
   return counts

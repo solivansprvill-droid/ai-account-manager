@@ -1,7 +1,7 @@
+import { hasPublishedRelease, RELEASES_URL } from './distribution';
+
 const ZH_SECTION_HEADER = '## 更新日志（中文）';
 const EN_SECTION_HEADER = '## Changelog (English)';
-const GITHUB_RELEASE_TAG_BASE_URL =
-  'https://github.com/jlcodes99/cockpit-tools/releases/tag/v';
 const RELEASE_HIGHLIGHTS: Record<string, { zh: string; en: string }> = {
   '1.3.1': {
     zh: `### 重要更新
@@ -110,31 +110,8 @@ export function prependUpdaterReleaseHighlights(
   return normalizedNotes ? `${highlights}\n\n${normalizedNotes}` : highlights;
 }
 
-function getStringFromRawJson(raw: Record<string, unknown>, key: string): string {
-  const value = raw[key];
-  if (typeof value !== 'string') {
-    return '';
-  }
-  const trimmed = value.trim();
-  return trimmed;
-}
-
-export function resolveUpdaterDownloadUrl(
-  version: string,
-  rawJson?: Record<string, unknown>,
-): string {
-  const raw = rawJson ?? {};
-  const preferredKeys = ['html_url', 'download_url', 'url', 'details_url'];
-  for (const key of preferredKeys) {
-    const url = getStringFromRawJson(raw, key);
-    if (url) {
-      return url;
-    }
-  }
-
-  const safeVersion = version.trim();
-  if (!safeVersion) {
-    return 'https://github.com/jlcodes99/cockpit-tools/releases/latest';
-  }
-  return `${GITHUB_RELEASE_TAG_BASE_URL}${encodeURIComponent(safeVersion)}`;
+export function resolveUpdaterDownloadUrl(version: string): string {
+  return hasPublishedRelease(version)
+    ? RELEASES_URL + '/tag/v' + version.trim()
+    : RELEASES_URL;
 }
