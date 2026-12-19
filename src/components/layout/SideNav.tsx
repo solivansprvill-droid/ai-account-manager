@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from '../../utils/distribution';
 import { openProxyManagement } from '../../utils/proxyManagementNavigation';
 import { Settings, Rocket, GaugeCircle, LayoutGrid, SlidersHorizontal, FileText, ChevronDown, PanelLeftClose, PanelLeftOpen, ShieldCheck, Globe2, PlugZap, Blocks, LockKeyhole } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -74,7 +75,7 @@ const PAGE_PLATFORM_MAP: Partial<Record<Page, PlatformId>> = {
 };
 
 const APP_DISPLAY_NAME =
-  import.meta.env.VITE_COCKPIT_TOOLS_PROFILE === 'dev' ? 'AI 账号管理器 Dev' : 'AI 账号管理器';
+  import.meta.env.VITE_COCKPIT_TOOLS_PROFILE === 'dev' ? PRODUCT_NAME + ' Dev' : PRODUCT_NAME;
 
 const CLASSIC_NAV_MIN_SCALE = 0.85;
 const CLASSIC_NAV_SCALE_EPSILON = 0.004;
