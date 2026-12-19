@@ -1,11 +1,13 @@
-# Cockpit Tools
+# AI 账号管理器
 
 English · [Portuguese (BR)](README.pt-br.md) · [한국어](README.ko.md) · [简体中文](README.md)
 
-[![GitHub stars](https://img.shields.io/github/stars/jlcodes99/cockpit-tools?style=flat&color=gold)](https://github.com/jlcodes99/cockpit-tools)
-[![GitHub downloads](https://img.shields.io/github/downloads/jlcodes99/cockpit-tools/total?style=flat&color=blue)](https://github.com/jlcodes99/cockpit-tools/releases)
-[![GitHub release](https://img.shields.io/github/v/release/jlcodes99/cockpit-tools?style=flat)](https://github.com/jlcodes99/cockpit-tools/releases)
-[![GitHub issues](https://img.shields.io/github/issues/jlcodes99/cockpit-tools)](https://github.com/jlcodes99/cockpit-tools/issues)
+This distribution is based on [Cockpit Tools](https://github.com/jlcodes99/cockpit-tools) under CC BY-NC-SA 4.0. See the [project website](https://ai-account-manager.malehaamshf.workers.dev).
+
+[![GitHub stars](https://img.shields.io/github/stars/solivansprvill-droid/ai-account-manager?style=flat&color=gold)](https://github.com/solivansprvill-droid/ai-account-manager)
+[![GitHub downloads](https://img.shields.io/github/downloads/solivansprvill-droid/ai-account-manager/total?style=flat&color=blue)](https://github.com/solivansprvill-droid/ai-account-manager/releases)
+[![GitHub release](https://img.shields.io/github/v/release/solivansprvill-droid/ai-account-manager?style=flat)](https://github.com/solivansprvill-droid/ai-account-manager/releases)
+[![GitHub issues](https://img.shields.io/github/issues/solivansprvill-droid/ai-account-manager)](https://github.com/solivansprvill-droid/ai-account-manager/issues)
 
 A **universal AI IDE account management tool**, currently supporting **Antigravity IDE**, **Codex**, **GitHub Copilot**, **Windsurf**, **Kiro**, **Cursor**, **Grok CLI**, **CodeBuddy**, **CodeBuddy CN**, **Qoder**, **Qoder CN**, **Trae**, **TraeWork**, **Trae CN**, **TraeWork CN**, **Zed**, **ZCode**, **T3 Code**, **Orca**, and **WorkBuddy AI**, with multi-instance parallel workflows.
 
@@ -21,7 +23,7 @@ A **universal AI IDE account management tool**, currently supporting **Antigravi
 
 **Orca** supports default-instance provider account bindings across nine supported platforms (including the local Codex API Service), workspace and per-agent runtime overrides, account proxy synchronization, importing local Orca Codex and Claude Code profiles, local Token Usage analytics, and Dashboard / system tray quota views.
 
-**Languages**: Supports 18 languages
+**Languages**: Supports 17 languages
 
 🇺🇸 English · 🇨🇳 简体中文 · 繁體中文 · 🇯🇵 日本語 · 🇩🇪 Deutsch · 🇪🇸 Español · 🇫🇷 Français · 🇮🇹 Italiano · 🇰🇷 한국어 · 🇧🇷 Português · 🇷🇺 Русский · 🇹🇷 Türkçe · 🇵🇱 Polski · 🇨🇿 Čeština · 🇸🇦 العربية · 🇻🇳 Tiếng Việt · 🇮🇩 Bahasa Indonesia
 
@@ -369,54 +371,9 @@ Notes:
 
 ## Installation Guide
 
-### Option A: Manual Download (Recommended)
+Download the Windows x64 EXE or MSI manually from [GitHub Releases](https://github.com/solivansprvill-droid/ai-account-manager/releases). The v1.6.2 portable ZIP lacks a helper script, menu icons and license files. Use an installer for that version. Extract newer portable archives in full. WebView2 is required on Windows.
 
-Go to [GitHub Releases](https://github.com/jlcodes99/cockpit-tools/releases) to download the package for your system:
-
-*   **macOS**: `.dmg` (Apple Silicon & Intel)
-*   **Windows x64**: `_x64_en-US.msi` (recommended), `_x64-setup.exe`, or `x64-portable.zip` (extract and run)
-*   **Windows ARM64**: `_arm64-setup.exe`
-
-Extract the Windows portable archive and run the included `Cockpit Tools.exe` (or the bundled main executable). Windows 10/11 with the Microsoft Edge WebView2 Runtime is required. Accounts and settings remain in the current Windows user's data directory and are not moved with the ZIP folder.
-*   **Linux**: `.deb` (Debian/Ubuntu), `.rpm`, or `.AppImage`
-
-Ubuntu 20.04 cannot install the current `.deb` because its repositories lack `libwebkit2gtk-4.1-0`. The current x64 AppImage binary requires glibc 2.34, and Ubuntu 20.04 provides glibc 2.31. Use Ubuntu 24.04 LTS. See the [Ubuntu 24.04 build guide](docs/build-wsl2-ubuntu24.md) for building from source.
-
-### Option B: Install with Homebrew (macOS)
-
-> Homebrew is required.
-
-```bash
-brew tap jlcodes99/cockpit-tools https://github.com/jlcodes99/cockpit-tools
-brew install --cask cockpit-tools
-```
-
-The macOS release pipeline requires Apple Developer ID signing and notarization; normal installation does not need `--no-quarantine`. Previously published unsigned versions do not become signed retroactively.
-
-If Homebrew says the app already exists (e.g. `already an App at '/Applications/Cockpit Tools.app'`), remove the old app and install again:
-
-```bash
-rm -rf "/Applications/Cockpit Tools.app"
-brew install --cask cockpit-tools
-```
-
-Or force overwrite the existing app:
-
-```bash
-brew install --cask --force cockpit-tools
-```
-
-### 🛠️ Troubleshooting
-
-#### Windows: Codex setup incomplete
-
-For the specific `helper_sandbox_lock_failed` / `.sandbox-bin` access-denied failure, see the [temporary Codex sandbox recovery guide](docs/codex-windows-sandbox-recovery.md). This is an upstream Codex issue; the recovery tool is read-only by default and offers explicit ownership repair with rollback.
-
-#### macOS says "App is damaged and can't be opened"?
-
-The new macOS release pipeline verifies Developer ID signatures, Apple notarization and stapled tickets for the app, updater archive and final DMG. A normal first-launch confirmation that the app was downloaded from the Internet may still appear.
-
-If the warning persists, download a version explicitly marked as signed and notarized from the [official Releases](https://github.com/jlcodes99/cockpit-tools/releases), verify `SHA256SUMS.txt`, and reinstall. Historical unsigned packages, local development builds and modified apps may still be blocked. Do not assume that a security warning is a false alarm; normal installation does not require disabling Gatekeeper or removing quarantine attributes. When reporting a persistent issue, include the version, processor architecture and full message.
+Automatic updates are disabled. The changelog includes upstream history. See this repository’s releases for available downloads.
 
 ---
 
@@ -424,7 +381,7 @@ If the warning persists, download a version explicitly marked as signed and nota
 
 ### Prerequisites
 
-- Node.js v18+
+- Node.js 22.12+
 - npm v9+
 - Rust (Tauri runtime)
 
@@ -450,7 +407,7 @@ npm run tauri build
 
 The macOS and Windows desktop packages include `cockpit-cli`. Go to **Settings → About → Command-line tools**, select **Install command**, and use **Add to PATH** if needed. Open a new terminal and run the verification command shown in settings.
 
-Download `cockpit-cli_<version>_linux_<architecture>.tar.gz` from a [GitHub Release](https://github.com/jlcodes99/cockpit-tools/releases) with CLI assets. Choose `x86_64` or `aarch64`, extract the archive, and run `./cockpit-cli list codex --json`. Release builds use Ubuntu 22.04 (x86_64) and Ubuntu 24.04 (aarch64). The CLI requires the system OpenSSL 3 runtime and runs without a desktop environment.
+Download `cockpit-cli_<version>_linux_<architecture>.tar.gz` from a [GitHub Release](https://github.com/solivansprvill-droid/ai-account-manager/releases) with CLI assets. Choose `x86_64` or `aarch64`, extract the archive, and run `./cockpit-cli list codex --json`. Release builds use Ubuntu 22.04 (x86_64) and Ubuntu 24.04 (aarch64). The CLI requires the system OpenSSL 3 runtime and runs without a desktop environment.
 
 You can also run it from source. Scripts can read JSON from stdout with `--json` and check the nonzero exit code and stderr on failure.
 
@@ -507,7 +464,7 @@ Select **Export skill** to save `SKILL.md`, or run `cockpit-cli skill` to get th
 
 ## Star History
 
-[![Star History Chart](https://api.star-history.com/svg?repos=jlcodes99/cockpit-tools&type=Date)](https://star-history.com/#jlcodes99/cockpit-tools&Date)
+[![Star History Chart](https://api.star-history.com/svg?repos=solivansprvill-droid/ai-account-manager&type=Date)](https://star-history.com/#solivansprvill-droid/ai-account-manager&Date)
 
 ---
 

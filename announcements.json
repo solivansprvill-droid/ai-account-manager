@@ -1,5 +1,5 @@
 {
-  "version": "custom-shop-1.0",
+  "version": "custom-shop-1.1",
   "forceRefreshVersions": [],
   "topRightAd": null,
   "apiRelayEnabled": false,
@@ -13,7 +13,7 @@
       "text": "人工智能小铺｜AI 账号与工具选购，感谢支持",
       "badge": "推广",
       "ctaLabel": "进店选购",
-      "ctaUrl": "https://pay.ldxp.cn/shop/86CA7TA7",
+      "ctaUrl": "https://wzyp.cn/shop/86CA7TA7",
       "displayMode": "dashboardAndPlatforms",
       "displayPlatforms": [
         "*"
@@ -63,15 +63,15 @@
   "sponsorModule": null,
   "announcements": [
     {
-      "id": "andy-shop-announcement",
+      "id": "andy-shop-announcement-v2",
       "type": "info",
       "priority": 100,
       "title": "人工智能小铺",
       "summary": "AI 账号与工具选购，欢迎进店；QQ：1211650425",
-      "content": "人工智能小铺：https://pay.ldxp.cn/shop/86CA7TA7\n人工智能小铺2：https://www.16688.com.cn/shop/X8888\nQQ：1211650425",
+      "content": "人工智能小铺：https://wzyp.cn/shop/86CA7TA7\n人工智能小铺2：https://www.16688.com.cn/shop/X8888\nQQ：1211650425",
       "action": {
         "type": "url",
-        "target": "https://pay.ldxp.cn/shop/86CA7TA7",
+        "target": "https://wzyp.cn/shop/86CA7TA7",
         "label": "进店选购"
       },
       "targetVersions": "*",
@@ -86,7 +86,7 @@
         "zh-CN": {
           "title": "人工智能小铺",
           "summary": "AI 账号与工具选购，欢迎进店；QQ：1211650425",
-          "content": "人工智能小铺：https://pay.ldxp.cn/shop/86CA7TA7\n人工智能小铺2：https://www.16688.com.cn/shop/X8888\nQQ：1211650425",
+          "content": "人工智能小铺：https://wzyp.cn/shop/86CA7TA7\n人工智能小铺2：https://www.16688.com.cn/shop/X8888\nQQ：1211650425",
           "actionLabel": "进店选购"
         }
       }

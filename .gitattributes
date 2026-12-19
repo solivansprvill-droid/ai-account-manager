@@ -1,0 +1,5 @@
+# Keep embedded files identical between the Windows builder and Linux verifier.
+/scripts/claude-desktop-auth-helper.cjs text eol=lf
+/src/assets/icons/*.svg text eol=lf
+/resources/codex/LICENSE.CLIProxyAPI text eol=lf
+/resources/licenses/*.txt text eol=lf

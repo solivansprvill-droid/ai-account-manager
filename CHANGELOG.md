@@ -2,13 +2,23 @@
 
 English · [简体中文](CHANGELOG.zh-CN.md)
 
-All notable changes to Cockpit Tools will be documented in this file.
+Changes to AI 账号管理器. Entries for earlier versions also include upstream Cockpit Tools history.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
 ## [Unreleased]
+
+## [1.6.3] - 2026-12-19
+
+### Fixed
+
+- Package all configured Windows portable resources and verify them before publication.
+- Link to this distribution’s releases. Suppress updater polling and controls in manual builds.
+- Count overlapping account status filters consistently and use the same product name in every locale.
+- Update both embedded shop links, limit banner placement and ignore legacy promotion caches.
+- Bundle platform settings locally and separate installer validation from signed updater builds.
 
 ## [1.6.2] - 2026-12-15
 

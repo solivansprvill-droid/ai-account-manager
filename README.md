@@ -1,11 +1,13 @@
-# Cockpit Tools
+# AI 账号管理器
 
 [English](README.en.md) · [Portuguese (BR)](README.pt-br.md) · [한국어](README.ko.md) · 简体中文
 
-[![GitHub stars](https://img.shields.io/github/stars/jlcodes99/cockpit-tools?style=flat&color=gold)](https://github.com/jlcodes99/cockpit-tools)
-[![GitHub downloads](https://img.shields.io/github/downloads/jlcodes99/cockpit-tools/total?style=flat&color=blue)](https://github.com/jlcodes99/cockpit-tools/releases)
-[![GitHub release](https://img.shields.io/github/v/release/jlcodes99/cockpit-tools?style=flat)](https://github.com/jlcodes99/cockpit-tools/releases)
-[![GitHub issues](https://img.shields.io/github/issues/jlcodes99/cockpit-tools)](https://github.com/jlcodes99/cockpit-tools/issues)
+本版基于 [Cockpit Tools](https://github.com/jlcodes99/cockpit-tools) 修改，沿用 CC BY-NC-SA 4.0 许可。[项目官网](https://ai-account-manager.malehaamshf.workers.dev) 提供本版的下载说明。
+
+[![GitHub stars](https://img.shields.io/github/stars/solivansprvill-droid/ai-account-manager?style=flat&color=gold)](https://github.com/solivansprvill-droid/ai-account-manager)
+[![GitHub downloads](https://img.shields.io/github/downloads/solivansprvill-droid/ai-account-manager/total?style=flat&color=blue)](https://github.com/solivansprvill-droid/ai-account-manager/releases)
+[![GitHub release](https://img.shields.io/github/v/release/solivansprvill-droid/ai-account-manager?style=flat)](https://github.com/solivansprvill-droid/ai-account-manager/releases)
+[![GitHub issues](https://img.shields.io/github/issues/solivansprvill-droid/ai-account-manager)](https://github.com/solivansprvill-droid/ai-account-manager/issues)
 
 一款**通用的 AI IDE 账号管理工具**，目前支持 **Antigravity IDE**、**Codex**、**GitHub Copilot**、**Windsurf**、**Kiro**、**Cursor**、**Grok CLI**、**CodeBuddy**、**CodeBuddy CN**、**Qoder**、**Qoder CN**、**Trae**、**TraeWork**、**Trae CN**、**TraeWork CN**、**Zed**、**ZCode**、**T3 Code**、**Orca** 和 **WorkBuddy AI**，并支持多账号多实例并行运行。
 
@@ -22,7 +24,7 @@
 
 **Orca**：支持默认实例 9 个受支持平台的账号关联（含本地 Codex API 服务）、工作区与运行参数管理、账号代理同步、本机 Orca Codex / Claude Code 配置导入，以及本地 Token 用量统计和仪表盘 / 托盘配额展示。
 
-**语言**：支持 18 种语言
+**语言**：支持 17 种语言
 
 🇺🇸 English · 🇨🇳 简体中文 · 繁體中文 · 🇯🇵 日本語 · 🇩🇪 Deutsch · 🇪🇸 Español · 🇫🇷 Français · 🇮🇹 Italiano · 🇰🇷 한국어 · 🇧🇷 Português · 🇷🇺 Русский · 🇹🇷 Türkçe · 🇵🇱 Polski · 🇨🇿 Čeština · 🇸🇦 العربية · 🇻🇳 Tiếng Việt · 🇮🇩 Bahasa Indonesia
 
@@ -366,55 +368,9 @@ Grok CLI 默认实例通常直接沿用官方 `~/.grok` 目录，启动时不设
 
 ## 安装指南 (Installation)
 
-### 选项 A: 手动下载 (推荐)
+从 [GitHub Releases](https://github.com/solivansprvill-droid/ai-account-manager/releases) 手动下载 Windows x64 的 EXE 或 MSI。v1.6.2 便携 ZIP 缺少辅助脚本、菜单图标和许可文件，建议使用安装包。新版便携包须完整解压后再运行，Windows 需要 WebView2。
 
-前往 [GitHub Releases](https://github.com/jlcodes99/cockpit-tools/releases) 下载对应系统的安装包：
-
-*   **macOS**: `.dmg` (Apple Silicon & Intel)
-*   **Windows x64**：`_x64_en-US.msi`（推荐）、`_x64-setup.exe`，或 `x64-portable.zip`（解压即用）
-*   **Windows ARM64**：`_arm64-setup.exe`
-
-Windows 便携包解压后直接运行其中的 `Cockpit Tools.exe`（或同名主程序）。系统需要 Windows 10/11 的 Microsoft Edge WebView2 Runtime；账号和配置仍按当前 Windows 用户目录保存，不会随 ZIP 文件夹自动迁移。
-*   **Linux**: `.deb` (Debian/Ubuntu)、`.rpm` 或 `.AppImage`
-
-Ubuntu 20.04 无法安装当前 `.deb`，其软件源缺少 `libwebkit2gtk-4.1-0`。当前 x64 AppImage 的主程序需要 glibc 2.34，Ubuntu 20.04 提供 glibc 2.31。可使用 Ubuntu 24.04 LTS，源码构建见 [Ubuntu 24.04 编译指南](docs/build-wsl2-ubuntu24.md)。
-
-### 选项 B: Homebrew 安装 (macOS)
-
-> 需要先安装 Homebrew。
-
-```bash
-brew tap jlcodes99/cockpit-tools https://github.com/jlcodes99/cockpit-tools
-brew install --cask cockpit-tools
-```
-
-macOS 正式包的发布流程要求 Apple Developer ID 签名与公证；正常安装无需添加 `--no-quarantine`。历史未签名版本不会因流程更新而自动获得签名。
-
-如果提示已存在应用（例如：`already an App at '/Applications/Cockpit Tools.app'`），请先删除旧版本再安装：
-
-```bash
-rm -rf "/Applications/Cockpit Tools.app"
-brew install --cask cockpit-tools
-```
-
-或者直接强制覆盖安装：
-
-```bash
-brew install --cask --force cockpit-tools
-```
-
-### 🛠️ 常见问题排查 (Troubleshooting)
-
-#### Windows：Codex 反复提示“Windows 设置未完成”？
-
-若当前错误为 `helper_sandbox_lock_failed` 且 `.sandbox-bin` 目录访问被拒绝，请参阅[Codex Windows 沙箱临时恢复说明](docs/codex-windows-sandbox-recovery.md)。该问题已在 Codex 上游报告；恢复工具默认只读，需手动修复并保留回滚备份。
-
-
-#### macOS 提示“应用已损坏，无法打开”？
-
-新的 macOS 正式发布流程会验证 Developer ID 签名、Apple 公证和公证票据，覆盖应用、自动更新包及最终 DMG。首次打开仍可能出现“从互联网下载，是否打开”的正常确认。
-
-如果仍提示损坏，请从[官方 Releases](https://github.com/jlcodes99/cockpit-tools/releases)重新下载已注明签名与公证的版本，核对 `SHA256SUMS.txt` 并重新安装。历史未签名包、本地开发包或被修改的应用仍可能被拦截；不要直接把安全警告视为误报，也不需要默认关闭 Gatekeeper 或移除隔离属性。问题持续时，请提供版本、芯片架构及完整提示。
+本版关闭自动更新。历史变更记录包含上游版本，可下载版本以本仓库发布页为准。
 
 ---
 
@@ -422,7 +378,7 @@ brew install --cask --force cockpit-tools
 
 ### 前置要求
 
-- Node.js v18+
+- Node.js 22.12+
 - npm v9+
 - Rust（Tauri 运行时）
 
@@ -448,7 +404,7 @@ npm run tauri build
 
 macOS 和 Windows 桌面包随附 `cockpit-cli`。打开 **设置 → 关于 → 命令行工具**，选择 **安装命令**，按需 **加入 PATH**，再打开一个新终端。设置页可复制验证命令。
 
-从带有 CLI 附件的 [GitHub Release](https://github.com/jlcodes99/cockpit-tools/releases) 下载 `cockpit-cli_<版本>_linux_<架构>.tar.gz`。按机器选择 `x86_64` 或 `aarch64`，解压后运行 `./cockpit-cli list codex --json`。发布构建使用 Ubuntu 22.04（x86_64）和 Ubuntu 24.04（aarch64），运行需要系统提供 OpenSSL 3 运行库，无需桌面环境。
+从带有 CLI 附件的 [GitHub Release](https://github.com/solivansprvill-droid/ai-account-manager/releases) 下载 `cockpit-cli_<版本>_linux_<架构>.tar.gz`。按机器选择 `x86_64` 或 `aarch64`，解压后运行 `./cockpit-cli list codex --json`。发布构建使用 Ubuntu 22.04（x86_64）和 Ubuntu 24.04（aarch64），运行需要系统提供 OpenSSL 3 运行库，无需桌面环境。
 
 也可以从源码运行。脚本可用 `--json` 读取标准输出，失败时检查非零退出码和标准错误。
 
@@ -505,7 +461,7 @@ codex mcp add cockpit-tools -- "/绝对路径/cockpit-cli" mcp
 
 ## Star History
 
-[![Star History Chart](https://api.star-history.com/svg?repos=jlcodes99/cockpit-tools&type=Date)](https://star-history.com/#jlcodes99/cockpit-tools&Date)
+[![Star History Chart](https://api.star-history.com/svg?repos=solivansprvill-droid/ai-account-manager&type=Date)](https://star-history.com/#solivansprvill-droid/ai-account-manager&Date)
 
 ---
 
@@ -515,7 +471,7 @@ https://ai-account-manager.malehaamshf.workers.dev
 
 ## 店铺
 
-- 人工智能小铺：https://pay.ldxp.cn/shop/86CA7TA7
+- 人工智能小铺：https://wzyp.cn/shop/86CA7TA7
 - 人工智能小铺2：https://www.16688.com.cn/shop/X8888
 
 ---

@@ -1,11 +1,13 @@
-# Cockpit Tools
+# AI 账号管理器
 
 [English](README.en.md)  · Portuguese (BR) · [한국어](README.ko.md) · [简体中文](README.md)
 
-[![GitHub stars](https://img.shields.io/github/stars/jlcodes99/cockpit-tools?style=flat&color=gold)](https://github.com/jlcodes99/cockpit-tools)
-[![GitHub downloads](https://img.shields.io/github/downloads/jlcodes99/cockpit-tools/total?style=flat&color=blue)](https://github.com/jlcodes99/cockpit-tools/releases)
-[![GitHub release](https://img.shields.io/github/v/release/jlcodes99/cockpit-tools?style=flat)](https://github.com/jlcodes99/cockpit-tools/releases)
-[![GitHub issues](https://img.shields.io/github/issues/jlcodes99/cockpit-tools)](https://github.com/jlcodes99/cockpit-tools/issues)
+Esta versão é baseada no [Cockpit Tools](https://github.com/jlcodes99/cockpit-tools) e segue a licença CC BY-NC-SA 4.0. Consulte o [site do projeto](https://ai-account-manager.malehaamshf.workers.dev).
+
+[![GitHub stars](https://img.shields.io/github/stars/solivansprvill-droid/ai-account-manager?style=flat&color=gold)](https://github.com/solivansprvill-droid/ai-account-manager)
+[![GitHub downloads](https://img.shields.io/github/downloads/solivansprvill-droid/ai-account-manager/total?style=flat&color=blue)](https://github.com/solivansprvill-droid/ai-account-manager/releases)
+[![GitHub release](https://img.shields.io/github/v/release/solivansprvill-droid/ai-account-manager?style=flat)](https://github.com/solivansprvill-droid/ai-account-manager/releases)
+[![GitHub issues](https://img.shields.io/github/issues/solivansprvill-droid/ai-account-manager)](https://github.com/solivansprvill-droid/ai-account-manager/issues)
 
 Uma **ferramenta universal de gerenciamento de contas para IDEs de IA**, atualmente compatível com **Antigravity IDE**, **Codex**, **GitHub Copilot**, **Windsurf**, **Kiro**, **Cursor**, **CodeBuddy**, **CodeBuddy CN**, **Qoder**, **Trae** e **Zed**, com fluxos de trabalho paralelos em múltiplas instâncias.
 
@@ -13,7 +15,7 @@ Uma **ferramenta universal de gerenciamento de contas para IDEs de IA**, atualme
 
 **Recursos**: Alternância com um clique · Gerenciamento de múltiplas contas · Múltiplas instâncias · Monitoramento de cotas · Tarefas de ativação · Integração de plugins · Gerenciamento do GitHub Copilot · Gerenciamento do Windsurf · Gerenciamento do Kiro · Gerenciamento do Cursor · Gerenciamento do CodeBuddy · Gerenciamento do CodeBuddy CN · Gerenciamento do Qoder · Gerenciamento do Trae · Gerenciamento do Zed
 
-**Idiomas**: Suporta 18 idiomas
+**Idiomas**: Suporta 17 idiomas
 
 🇺🇸 English · 🇨🇳 简体中文 · 繁體中文 · 🇯🇵 日本語 · 🇩🇪 Deutsch · 🇪🇸 Español · 🇫🇷 Français · 🇮🇹 Italiano · 🇰🇷 한국어 · 🇧🇷 Português · 🇷🇺 Русский · 🇹🇷 Türkçe · 🇵🇱 Polski · 🇨🇿 Čeština · 🇸🇦 العربية · 🇻🇳 Tiếng Việt · 🇮🇩 Bahasa Indonesia
 
@@ -287,46 +289,9 @@ Observações:
 
 ## Guia de Instalação
 
-### Opção A: Download Manual (Recomendado)
+Baixe manualmente o instalador EXE ou MSI para Windows x64 em [GitHub Releases](https://github.com/solivansprvill-droid/ai-account-manager/releases). O ZIP portátil da v1.6.2 não contém o script auxiliar, os ícones de menu e os arquivos de licença. Prefira o instalador dessa versão. Extraia todo o conteúdo dos novos arquivos ZIP antes de executar o programa. O Windows requer WebView2.
 
-Acesse a [página de lançamentos do GitHub](https://github.com/jlcodes99/cockpit-tools/releases) para baixar o pacote para o seu sistema:
-
-*   **macOS**: `.dmg` (Apple Silicon & Intel)
-*   **Windows**: `.msi` (Recommended) or `.exe`
-*   **Linux**: `.deb` (Debian/Ubuntu), `.rpm` ou `.AppImage`
-
-### Opção B: Instalar com o Homebrew (macOS)
-
-> É necessário o Homebrew.
-
-
-```bash
-brew tap jlcodes99/cockpit-tools https://github.com/jlcodes99/cockpit-tools
-brew install --cask cockpit-tools
-```
-
-O fluxo de publicação para macOS exige assinatura Developer ID e notarização da Apple; a instalação normal não precisa de `--no-quarantine`. Versões antigas sem assinatura não passam a ser assinadas retroativamente.
-
-Se o Homebrew disser que o aplicativo já existe (por exemplo, `já existe um aplicativo em '/Applications/Cockpit Tools.app'`), remova o aplicativo antigo e instale-o novamente:
-
-```bash
-rm -rf "/Applications/Cockpit Tools.app"
-brew install --cask cockpit-tools
-```
-
-Ou force a sobrescrita do aplicativo existente:
-
-```bash
-brew install --cask --force cockpit-tools
-```
-
-### 🛠️ Solução de problemas
-
-#### O macOS exibe a mensagem "O app está danificado e não pode ser aberto"?
-
-O novo fluxo de publicação para macOS verifica a assinatura Developer ID, a notarização da Apple e os comprovantes anexados ao aplicativo, ao pacote de atualização e à imagem DMG final. Na primeira abertura, ainda pode aparecer a confirmação normal de que o aplicativo foi baixado da Internet.
-
-Se o aviso persistir, baixe uma versão explicitamente identificada como assinada e notarizada nas [versões oficiais](https://github.com/jlcodes99/cockpit-tools/releases), confira o arquivo `SHA256SUMS.txt` e reinstale. Pacotes antigos sem assinatura, compilações locais de desenvolvimento e aplicativos modificados ainda podem ser bloqueados. Não presuma que um aviso de segurança seja um falso positivo; a instalação normal não exige desativar o Gatekeeper nem remover atributos de quarentena. Ao relatar um problema persistente, informe a versão, a arquitetura do processador e a mensagem completa.
+As atualizações automáticas estão desativadas. O histórico inclui também versões do projeto original. Confira as versões disponíveis na página de lançamentos deste repositório.
 
 ---
 
@@ -334,7 +299,7 @@ Se o aviso persistir, baixe uma versão explicitamente identificada como assinad
 
 ### Pré-requisitps
 
-- Node.js v18+
+- Node.js 22.12+
 - npm v9+
 - Rust (Tauri runtime)
 
@@ -360,7 +325,7 @@ npm run tauri build
 
 ## Histórico do Star
 
-[![Gráfico do Histórico do Star](https://api.star-history.com/svg?repos=jlcodes99/cockpit-tools&type=Date)](https://star-history.com/#jlcodes99/cockpit-tools&Date)
+[![Gráfico do Histórico do Star](https://api.star-history.com/svg?repos=solivansprvill-droid/ai-account-manager&type=Date)](https://star-history.com/#solivansprvill-droid/ai-account-manager&Date)
 
 ---
 

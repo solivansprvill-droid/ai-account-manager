@@ -80,7 +80,7 @@ Please be respectful and professional in all interactions. We follow the [Contri
 ### State Management & i18n
 
 - **State management:** Zustand
-- **Internationalization:** i18next + react-i18next (supports 18 languages)
+- **Internationalization:** i18next + react-i18next (supports 17 languages)
 - **UI framework:** Tailwind CSS + DaisyUI
 
 ### Release Process Summary

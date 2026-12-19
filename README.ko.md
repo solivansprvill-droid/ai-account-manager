@@ -1,11 +1,13 @@
-# Cockpit Tools
+# AI 账号管理器
 
 [English](README.en.md) · [Portuguese (BR)](README.pt-br.md) · [简体中文](README.md) · 한국어
 
-[![GitHub stars](https://img.shields.io/github/stars/jlcodes99/cockpit-tools?style=flat&color=gold)](https://github.com/jlcodes99/cockpit-tools)
-[![GitHub downloads](https://img.shields.io/github/downloads/jlcodes99/cockpit-tools/total?style=flat&color=blue)](https://github.com/jlcodes99/cockpit-tools/releases)
-[![GitHub release](https://img.shields.io/github/v/release/jlcodes99/cockpit-tools?style=flat)](https://github.com/jlcodes99/cockpit-tools/releases)
-[![GitHub issues](https://img.shields.io/github/issues/jlcodes99/cockpit-tools)](https://github.com/jlcodes99/cockpit-tools/issues)
+이 버전은 [Cockpit Tools](https://github.com/jlcodes99/cockpit-tools) 기반으로 수정했으며 CC BY-NC-SA 4.0을 따릅니다. [프로젝트 홈페이지](https://ai-account-manager.malehaamshf.workers.dev)
+
+[![GitHub stars](https://img.shields.io/github/stars/solivansprvill-droid/ai-account-manager?style=flat&color=gold)](https://github.com/solivansprvill-droid/ai-account-manager)
+[![GitHub downloads](https://img.shields.io/github/downloads/solivansprvill-droid/ai-account-manager/total?style=flat&color=blue)](https://github.com/solivansprvill-droid/ai-account-manager/releases)
+[![GitHub release](https://img.shields.io/github/v/release/solivansprvill-droid/ai-account-manager?style=flat)](https://github.com/solivansprvill-droid/ai-account-manager/releases)
+[![GitHub issues](https://img.shields.io/github/issues/solivansprvill-droid/ai-account-manager)](https://github.com/solivansprvill-droid/ai-account-manager/issues)
 
 **범용 AI IDE 계정 관리 도구**입니다. 현재 **Antigravity IDE**, **Codex**, **GitHub Copilot**, **Windsurf**, **Kiro**, **Cursor**, **Grok CLI**, **CodeBuddy**, **CodeBuddy CN**, **Qoder**, **Trae**, **TraeWork**, **Trae CN**, **TraeWork CN**, **Zed**, **ZCode**를 지원하며, 다중 계정·다중 인스턴스 병렬 실행을 제공합니다.
 
@@ -13,7 +15,7 @@
 
 **주요 기능**: 원클릭 계정 전환 · 다중 계정 관리 · 다중 인스턴스 · 쿼터 모니터링 · 깨우기 작업 · 플러그인 연동 · GitHub Copilot 관리 · Windsurf 관리 · Kiro 관리 · Cursor 관리 · Grok CLI 관리 · CodeBuddy 관리 · CodeBuddy CN 관리 · Qoder 관리 · Trae 스위트 관리 · Zed 관리 · ZCode 관리
 
-**언어**: 18개 언어 지원
+**언어**: 17개 언어 지원
 
 🇺🇸 English · 🇨🇳 简体中文 · 繁體中文 · 🇯🇵 日本語 · 🇩🇪 Deutsch · 🇪🇸 Español · 🇫🇷 Français · 🇮🇹 Italiano · 🇰🇷 한국어 · 🇧🇷 Português · 🇷🇺 Русский · 🇹🇷 Türkçe · 🇵🇱 Polski · 🇨🇿 Čeština · 🇸🇦 العربية · 🇻🇳 Tiếng Việt · 🇮🇩 Bahasa Indonesia
 
@@ -318,57 +320,9 @@ ZCode 인스턴스를 Electron 사용자 데이터, 세션 데이터, ZCode 데�
 
 ## 설치 가이드 (Installation)
 
-### 옵션 A: 직접 다운로드 (권장)
+[GitHub Releases](https://github.com/solivansprvill-droid/ai-account-manager/releases)에서 Windows x64용 EXE 또는 MSI 설치 파일을 직접 다운로드하세요. v1.6.2 ZIP에는 보조 스크립트, 메뉴 아이콘, 라이선스 파일이 누락되어 있으므로 설치 파일을 사용하세요. 이후 버전의 ZIP은 모두 압축을 풀고 실행하세요. Windows에서는 WebView2가 필요합니다.
 
-[GitHub Releases](https://github.com/jlcodes99/cockpit-tools/releases) 에서 사용 중인 시스템에 맞는 설치 패키지를 받으십시오:
-
-*   **macOS**: `.dmg` (Apple Silicon 및 Intel)
-*   **Windows**: `.msi`(권장), `.exe`, 또는 `x64-portable.zip`(압축 해제 후 바로 실행)
-
-Windows 휴대용 ZIP을 압축 해제한 뒤 포함된 `Cockpit Tools.exe`(또는 동명의 주 실행 파일)를 그대로 실행하십시오. Windows 10/11에 Microsoft Edge WebView2 Runtime이 필요합니다. 계정과 설정은 현재 Windows 사용자의 데이터 디렉터리에 저장되며 ZIP 폴더와 함께 이동하지 않습니다.
-*   **Linux**: `.deb` (Debian/Ubuntu), `.rpm` 또는 `.AppImage`
-
-### 옵션 B: Homebrew로 설치 (macOS)
-
-> Homebrew가 설치되어 있어야 합니다.
-
-```bash
-brew tap jlcodes99/cockpit-tools https://github.com/jlcodes99/cockpit-tools
-brew install --cask cockpit-tools
-```
-
-macOS에서 "앱이 손상되었습니다" 경고가 표시되면 `--no-quarantine` 옵션으로 설치할 수도 있습니다:
-
-```bash
-brew install --cask --no-quarantine cockpit-tools
-```
-
-Homebrew에서 이미 앱이 있다고 알린다면(예: `already an App at '/Applications/Cockpit Tools.app'`), 기존 앱을 삭제한 뒤 다시 설치하십시오:
-
-```bash
-rm -rf "/Applications/Cockpit Tools.app"
-brew install --cask cockpit-tools
-```
-
-또는 기존 앱을 강제로 덮어써서 설치할 수 있습니다:
-
-```bash
-brew install --cask --force cockpit-tools
-```
-
-### 🛠️ 문제 해결 (Troubleshooting)
-
-#### macOS에서 "앱이 손상되어 열 수 없습니다"라고 표시되나요?
-macOS의 보안 메커니즘 때문에 App Store에서 내려받지 않은 앱은 이 경고를 표시할 수 있습니다. 현재 오픈소스 공개 방식은 아직 Apple Developer ID 서명과 공증을 사용하지 않아, 일부 macOS 버전에서는 더 엄격한 Gatekeeper 안내가 표시됩니다. 아래 방법으로 빠르게 해결할 수 있습니다:
-
-1.  **명령행 수정** (권장):
-    터미널을 열고 다음 명령을 실행하십시오:
-    ```bash
-    sudo xattr -rd com.apple.quarantine "/Applications/Cockpit Tools.app"
-    ```
-    > **참고**: 앱 이름을 변경했다면 명령의 경로도 함께 수정하십시오.
-
-2.  **또는**: "시스템 설정" → "개인정보 보호 및 보안"에서 "그래도 열기"를 클릭하십시오.
+자동 업데이트는 비활성화되어 있습니다. 변경 이력에는 원본 프로젝트의 기록도 포함되어 있습니다. 다운로드 가능한 버전은 이 저장소의 릴리스 페이지에서 확인하세요.
 
 ---
 
@@ -376,7 +330,7 @@ macOS의 보안 메커니즘 때문에 App Store에서 내려받지 않은 앱�
 
 ### 사전 준비
 
-- Node.js v18+
+- Node.js 22.12+
 - npm v9+
 - Rust (Tauri 런타임)
 
@@ -402,7 +356,7 @@ npm run tauri build
 
 ## Star History
 
-[![Star History Chart](https://api.star-history.com/svg?repos=jlcodes99/cockpit-tools&type=Date)](https://star-history.com/#jlcodes99/cockpit-tools&Date)
+[![Star History Chart](https://api.star-history.com/svg?repos=solivansprvill-droid/ai-account-manager&type=Date)](https://star-history.com/#solivansprvill-droid/ai-account-manager&Date)
 
 ---
 
