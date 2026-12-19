@@ -151,6 +151,8 @@ function isAllowedEnglishReuse(key, value) {
   if (!normalized) return true;
 
   const allowedBrandKeys = new Set([
+    'common.appName',
+    'settings.about.appName',
     'nav.codebuddy',
     'nav.codebuddyCn',
     'nav.claude',

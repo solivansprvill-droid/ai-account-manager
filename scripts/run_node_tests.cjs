@@ -43,9 +43,8 @@ if (files.length === 0) {
 }
 
 console.log(`Running ${files.length} ${suite} test files.`);
-const tsxCli = path.join(__dirname, "..", "node_modules", "tsx", "dist", "cli.mjs");
-const runner = release ? [] : [tsxCli];
-const result = spawnSync(process.execPath, [...runner, "--test", ...files], {
+const runner = release ? [] : ["--import", "tsx"];
+const result = spawnSync(process.execPath, [...runner, "--test", "--test-concurrency=4", ...files], {
   stdio: "inherit",
 });
 
