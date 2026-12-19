@@ -26,6 +26,7 @@ jobs:
       version: ${{ steps.app_version.outputs.VERSION }}
       publish: ${{ steps.publish_mode.outputs.PUBLISH }}
       updater: ${{ steps.app_version.outputs.UPDATER }}
+      already_published: ${{ steps.draft.outputs.ALREADY_PUBLISHED }}
     env:
       GH_REPO: ${{ github.repository }}
     steps:
@@ -142,6 +143,7 @@ jobs:
           date -u +"%Y-%m-%dT%H:%M:%SZ" > published-at.txt
 
       - name: 🚀 Create or update draft release
+        id: draft
         if: steps.publish_mode.outputs.PUBLISH == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -152,8 +154,14 @@ jobs:
           TITLE="AI 账号管理器 v${{ steps.app_version.outputs.VERSION }}"
           if gh release view "${TAG}" > /dev/null 2>&1; then
             IS_DRAFT="$(gh release view "${TAG}" --json isDraft --jq '.isDraft')"
+            # A web release can create this tag and trigger this workflow.
+            # Validate the existing manual packages without ever overwriting them.
+            if [ "${IS_DRAFT}" = "false" ] && [ "${{ steps.app_version.outputs.UPDATER }}" = "false" ]; then
+              echo "ALREADY_PUBLISHED=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             if [ "${IS_DRAFT}" != "true" ]; then
-              echo "Release ${TAG} is already published; refusing to mutate a public release."
+              echo "Refusing to modify a public release or unknown draft state."
               exit 1
             fi
             gh release edit "${TAG}" --title "${TITLE}" --notes-file release-notes.md
@@ -161,7 +169,25 @@ jobs:
             gh release create "${TAG}" --draft --title "${TITLE}" --notes-file release-notes.md
           fi
 
+      - name: Verify existing public Windows installers
+        if: steps.draft.outputs.ALREADY_PUBLISHED == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.app_version.outputs.VERSION }}
+          RELEASE_MACOS: ${{ vars.RELEASE_MACOS }}
+          RELEASE_LINUX: ${{ vars.RELEASE_LINUX }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release download "v${VERSION}" --dir public-assets
+          python3 scripts/release/verify_installers.py public-assets
+          mv public-assets/SHA256SUMS.txt expected-sums.txt
+          (cd public-assets && LC_ALL=C sha256sum -- *) > actual-sums.txt
+          diff -u <(LC_ALL=C sort expected-sums.txt) <(LC_ALL=C sort actual-sums.txt)
+          echo "Verified published assets for v${VERSION}. No changes made."
+
       - name: 📤 Upload release metadata artifact
+        if: steps.draft.outputs.ALREADY_PUBLISHED != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: release-metadata
@@ -172,6 +198,8 @@ jobs:
             published-at.txt
 
   prepare-frontend:
+    needs: prepare-release
+    if: needs.prepare-release.outputs.already_published != 'true'
     name: "🌐 Prepare production frontend"
     runs-on: ubuntu-latest
     steps:
@@ -1099,7 +1127,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   build-linux-cli:
-    if: needs.prepare-release.outputs.updater == 'true' || vars.RELEASE_LINUX == 'true'
+    if: needs.prepare-release.outputs.already_published != 'true' && (needs.prepare-release.outputs.updater == 'true' || vars.RELEASE_LINUX == 'true')
     name: "🏗️ Build: Linux CLI (${{ matrix.arch }})"
     needs: prepare-release
     runs-on: ${{ matrix.platform }}
