@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: "Publish to GitHub Releases (false creates validation artifacts only)"
+        description: "Publish from main or a matching version tag (unchecked only validates)"
         required: false
         type: boolean
         default: false
@@ -45,10 +45,13 @@ jobs:
           fi
 
       - name: 🔍 Validate release ref
-        if: ${{ steps.publish_mode.outputs.PUBLISH == 'true' && !startsWith(github.ref, 'refs/tags/v') }}
+        if: >-
+          steps.publish_mode.outputs.PUBLISH == 'true' &&
+          !startsWith(github.ref, 'refs/tags/v') &&
+          !(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
         shell: bash
         run: |
-          echo "Release runs must target a v* tag; received ${GITHUB_REF}."
+          echo "Publish manually from main or select a version tag. Received ${GITHUB_REF}."
           exit 1
 
       - name: 📥 Checkout repository
@@ -74,8 +77,12 @@ jobs:
         run: |
           set -euo pipefail
           EXPECTED_TAG="v${{ steps.app_version.outputs.VERSION }}"
-          if [ "${GITHUB_REF_NAME}" != "${EXPECTED_TAG}" ]; then
-            echo "Tag (${GITHUB_REF_NAME}) does not match package.json version (${EXPECTED_TAG})."
+          if [[ ! "$EXPECTED_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Expected a stable version in package.json."
+            exit 1
+          fi
+          if [[ "$GITHUB_REF" != "refs/heads/main" && "$GITHUB_REF" != "refs/tags/$EXPECTED_TAG" ]]; then
+            echo "Release ref ${GITHUB_REF} does not match version ${EXPECTED_TAG}."
             exit 1
           fi
 
@@ -142,6 +149,17 @@ jobs:
 
           date -u +"%Y-%m-%dT%H:%M:%SZ" > published-at.txt
 
+      - name: Tag the exact main commit selected for manual publication
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.publish_mode.outputs.PUBLISH == 'true'
+        env:
+          VERSION: ${{ steps.app_version.outputs.VERSION }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          # A normal push leaves an identical tag intact and cannot replace a different tag.
+          git push origin "$GITHUB_SHA:refs/tags/v$VERSION"
+
       - name: 🚀 Create or update draft release
         id: draft
         if: steps.publish_mode.outputs.PUBLISH == 'true'
@@ -166,7 +184,7 @@ jobs:
             fi
             gh release edit "${TAG}" --title "${TITLE}" --notes-file release-notes.md
           else
-            gh release create "${TAG}" --draft --title "${TITLE}" --notes-file release-notes.md
+            gh release create "${TAG}" --draft --verify-tag --title "${TITLE}" --notes-file release-notes.md
           fi
 
       - name: Verify existing public Windows installers
