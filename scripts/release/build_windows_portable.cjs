@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { bundle, productName } = require('../../src-tauri/tauri.conf.json');
+const { windowsSigning, stagedCli } = require('./windows-signing.cjs');
 const tauriDir = path.resolve(__dirname, '../../src-tauri');
 
 function parseArgs(argv) {
@@ -63,9 +64,9 @@ function listFilesRecursive(rootDir) {
   return result;
 }
 
-function collectPortableFiles({ releaseDir, executablePath, resources = bundle.resources }) {
+function collectPortableFiles({ releaseDir, executablePath, resources = bundle.resources, cliPath }) {
   const files = [{ sourcePath: executablePath, archivePath: path.basename(executablePath) }];
-  const cli = path.join(releaseDir, 'cockpit-cli.exe');
+  const cli = cliPath || path.join(releaseDir, 'cockpit-cli.exe');
   if (!fs.statSync(cli, { throwIfNoEntry: false })?.isFile()) {
     throw new Error(`Bundled CLI not found in ${releaseDir}`);
   }
@@ -216,10 +217,10 @@ function createZip(entries) {
   return Buffer.concat([localDirectory, centralDirectory, end]);
 }
 
-function buildWindowsPortableArchive({ releaseDir, outputDir, version, executable }) {
+function buildWindowsPortableArchive({ releaseDir, outputDir, version, executable, cliPath }) {
   const releaseRoot = path.resolve(releaseDir);
   const executablePath = findExecutable(releaseRoot, executable && path.resolve(executable));
-  const files = collectPortableFiles({ releaseDir: releaseRoot, executablePath });
+  const files = collectPortableFiles({ releaseDir: releaseRoot, executablePath, cliPath });
   const archiveRoot = `AI.Account.Manager_${version}_x64-portable`;
   const entries = files.map((file) => ({
     sourcePath: file.sourcePath,
@@ -249,6 +250,8 @@ function main() {
     outputDir: requiredArg(args, 'output-dir'),
     version: requiredArg(args, 'version'),
     executable: args.executable,
+    cliPath: windowsSigning(process.env)
+      ? stagedCli(path.resolve(tauriDir, '..'), 'x86_64-pc-windows-msvc') : undefined,
   });
   console.log(`Windows portable archive created at ${outputPath}`);
 }

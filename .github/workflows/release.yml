@@ -273,6 +273,8 @@ jobs:
       VERSION: ${{ needs.prepare-release.outputs.version }}
       WINDOWS_TARGET: ${{ matrix.target }}
       WINDOWS_BUNDLES: ${{ matrix.bundles }}
+      WINDOWS_SIGNING_THUMBPRINT: ${{ vars.WINDOWS_SIGNING_THUMBPRINT }}
+      WINDOWS_SIGNING_REQUIRED: ${{ vars.WINDOWS_SIGNING_REQUIRED }}
     steps:
       - name: 📥 Checkout repository
         uses: actions/checkout@v4
@@ -304,6 +306,19 @@ jobs:
         with:
           name: build-inputs-release-frontend
           path: dist
+
+      - name: Check Windows signing requirements
+        shell: pwsh
+        run: |
+          node -e "if (!require('./scripts/release/windows-signing.cjs').windowsSigning(process.env)) console.warn('::warning::Unsigned Windows build: no certificate configured')"
+
+      - name: Import Windows certificate on disposable runner
+        if: env.WINDOWS_SIGNING_THUMBPRINT != ''
+        shell: pwsh
+        env:
+          WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_PFX_BASE64 }}
+          WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+        run: ./scripts/release/windows-signing.ps1 -Action ImportCI
 
       - name: 🏗️ Build Windows app
         shell: bash
@@ -344,6 +359,11 @@ jobs:
           if [ "${WINDOWS_ARCH}" = "x64" ]; then
             cp portable-assets/* release-assets/
           fi
+
+      - name: Verify Authenticode signer and timestamp before upload
+        if: env.WINDOWS_SIGNING_THUMBPRINT != ''
+        shell: pwsh
+        run: ./scripts/release/windows-signing.ps1 -Action Verify -Path release-assets -Arch ${{ matrix.arch }}
 
       - name: Stage installers for manual download
         if: needs.prepare-release.outputs.updater == 'false'
@@ -1645,6 +1665,14 @@ jobs:
         with:
           name: verified-installers-${{ env.VERSION }}
           path: release-assets
+          retention-days: 7
+          if-no-files-found: error
+      - name: Prepare a separate Windows Sandbox kit for this exact build
+        run: python3 scripts/release/build_windows_smoke.py release-assets windows-smoke
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-smoke-${{ env.VERSION }}
+          path: windows-smoke/
           retention-days: 7
           if-no-files-found: error
       - name: Upload to draft and verify before publishing

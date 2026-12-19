@@ -145,8 +145,6 @@ let fetchAccountsSeq = 0;
 const fetchCurrentPromises: Partial<Record<AntigravityRuntimeTarget, Promise<void>>> = {};
 const fetchCurrentSeq: Partial<Record<AntigravityRuntimeTarget, number>> = {};
 const fetchCurrentLastTimes: Partial<Record<AntigravityRuntimeTarget, number>> = {};
-let allowNextEmptyAccountList = false;
-const allowNextEmptyCurrentAccountByTarget: Partial<Record<AntigravityRuntimeTarget, boolean>> = {};
 const DEBOUNCE_MS = 500;
 
 type CurrentAccountsByTarget = Record<AntigravityRuntimeTarget, Account | null>;
@@ -225,12 +223,11 @@ export const useAccountStore = create<AccountState>()(
                   if (requestId !== fetchAccountsSeq) {
                       return;
                   }
-                  if (accounts.length === 0 && get().accounts.length > 0 && !allowEmpty && !allowNextEmptyAccountList) {
+                  if (accounts.length === 0 && get().accounts.length > 0 && !allowEmpty) {
                       console.warn('[AccountStore] 忽略异常空账号列表，保留本地缓存账号');
                       set({ loading: false, error: null });
                       return;
                   }
-                  allowNextEmptyAccountList = false;
                   set({ accounts, loading: false, error: null });
               } catch (e) {
                   if (requestId !== fetchAccountsSeq) {
@@ -239,9 +236,6 @@ export const useAccountStore = create<AccountState>()(
                   set({ error: String(e), loading: false });
                   if (throwOnError) throw e;
               } finally {
-                  if (requestId === fetchAccountsSeq) {
-                      allowNextEmptyAccountList = false;
-                  }
                   // 请求完成后延迟清除 Promise，允许短时间内的后续调用也复用结果
                   setTimeout(() => {
                       if (requestId === fetchAccountsSeq) {
@@ -278,13 +272,11 @@ export const useAccountStore = create<AccountState>()(
                       !account &&
                       get().currentAccountsByTarget[target] &&
                       get().accounts.length > 0 &&
-                      !allowEmpty &&
-                      !allowNextEmptyCurrentAccountByTarget[target]
+                      !allowEmpty
                   ) {
                       console.warn(`[AccountStore] 忽略异常空当前账号，保留本地缓存当前账号: ${target}`);
                       return;
                   }
-                  allowNextEmptyCurrentAccountByTarget[target] = false;
                   set((state) => ({
                       currentAccount: account,
                       currentAccountsByTarget: updateCurrentAccountsByTarget(
@@ -297,7 +289,6 @@ export const useAccountStore = create<AccountState>()(
                   console.error('Failed to fetch current account:', e);
               } finally {
                   if (requestId === fetchCurrentSeq[target]) {
-                      allowNextEmptyCurrentAccountByTarget[target] = false;
                       setTimeout(() => {
                           if (requestId === fetchCurrentSeq[target]) fetchCurrentPromises[target] = undefined;
                       }, 100);
@@ -310,7 +301,7 @@ export const useAccountStore = create<AccountState>()(
 
     addAccount: async (email: string, refreshToken: string) => {
         const account = await accountService.addAccount(email, refreshToken);
-        await get().fetchAccounts();
+        await get().fetchAccounts({ fresh: true });
         await emitAccountsChanged({
             platformId: 'antigravity',
             reason: 'import',
@@ -319,86 +310,19 @@ export const useAccountStore = create<AccountState>()(
     },
 
     deleteAccount: async (accountId: string) => {
-        const previousCurrentAccounts = get().currentAccountsByTarget;
-        allowNextEmptyAccountList = get().accounts.length <= 1;
-        allowNextEmptyCurrentAccountByTarget.antigravity =
-            previousCurrentAccounts.antigravity?.id === accountId;
-        allowNextEmptyCurrentAccountByTarget.antigravity_ide =
-            previousCurrentAccounts.antigravity_ide?.id === accountId;
-        try {
-            await accountService.deleteAccount(accountId);
-            await get().fetchAccounts();
-            await Promise.allSettled([
-                get().fetchCurrentAccount('antigravity'),
-                get().fetchCurrentAccount('antigravity_ide'),
-            ]);
-        } finally {
-            allowNextEmptyAccountList = false;
-            allowNextEmptyCurrentAccountByTarget.antigravity = false;
-            allowNextEmptyCurrentAccountByTarget.antigravity_ide = false;
-        }
-        await emitAccountsChanged({
-            platformId: 'antigravity',
-            reason: 'delete',
-        });
-        for (const target of ['antigravity', 'antigravity_ide'] as const) {
-            const previousCurrentAccountId = previousCurrentAccounts[target]?.id ?? null;
-            const nextCurrentAccountId = get().currentAccountsByTarget[target]?.id ?? null;
-            if (previousCurrentAccountId !== nextCurrentAccountId) {
-                await emitCurrentAccountChanged({
-                    platformId: target,
-                    accountId: nextCurrentAccountId,
-                    reason: 'delete',
-                });
-            }
-        }
+        await accountService.deleteAccount(accountId);
+        await reconcileDeletedAccounts([accountId]);
     },
 
     deleteAccounts: async (accountIds: string[]) => {
-        const previousCurrentAccounts = get().currentAccountsByTarget;
-        const deleteIdSet = new Set(accountIds);
-        allowNextEmptyAccountList = get().accounts.every((account) => deleteIdSet.has(account.id));
-        allowNextEmptyCurrentAccountByTarget.antigravity =
-            previousCurrentAccounts.antigravity?.id
-                ? deleteIdSet.has(previousCurrentAccounts.antigravity.id)
-                : false;
-        allowNextEmptyCurrentAccountByTarget.antigravity_ide =
-            previousCurrentAccounts.antigravity_ide?.id
-                ? deleteIdSet.has(previousCurrentAccounts.antigravity_ide.id)
-                : false;
-        try {
-            await accountService.deleteAccounts(accountIds);
-            await get().fetchAccounts();
-            await Promise.allSettled([
-                get().fetchCurrentAccount('antigravity'),
-                get().fetchCurrentAccount('antigravity_ide'),
-            ]);
-        } finally {
-            allowNextEmptyAccountList = false;
-            allowNextEmptyCurrentAccountByTarget.antigravity = false;
-            allowNextEmptyCurrentAccountByTarget.antigravity_ide = false;
-        }
-        await emitAccountsChanged({
-            platformId: 'antigravity',
-            reason: 'delete',
-        });
-        for (const target of ['antigravity', 'antigravity_ide'] as const) {
-            const previousCurrentAccountId = previousCurrentAccounts[target]?.id ?? null;
-            const nextCurrentAccountId = get().currentAccountsByTarget[target]?.id ?? null;
-            if (previousCurrentAccountId !== nextCurrentAccountId) {
-                await emitCurrentAccountChanged({
-                    platformId: target,
-                    accountId: nextCurrentAccountId,
-                    reason: 'delete',
-                });
-            }
-        }
+        await accountService.deleteAccounts(accountIds);
+        await reconcileDeletedAccounts(accountIds);
     },
 
     setCurrentAccount: async (accountId: string, runtimeTarget) => {
         const target = resolveRuntimeTarget(runtimeTarget);
         await accountService.setCurrentAccount(accountId, target);
-        await get().fetchCurrentAccount(target);
+        await get().fetchCurrentAccount(target, { fresh: true });
         await emitCurrentAccountChanged({
             platformId: target,
             accountId: get().currentAccountsByTarget[target]?.id ?? accountId,
@@ -474,7 +398,7 @@ export const useAccountStore = create<AccountState>()(
 
     reorderAccounts: async (accountIds: string[]) => {
         await accountService.reorderAccounts(accountIds);
-        await get().fetchAccounts();
+        await get().fetchAccounts({ fresh: true });
     },
 
     switchAccount: async (accountId, runtimeTarget, launch, inlinePathRecovery) => {
@@ -517,7 +441,7 @@ export const useAccountStore = create<AccountState>()(
 
     updateAccountTags: async (accountId: string, tags: string[]) => {
         const account = await accountService.updateAccountTags(accountId, tags);
-        await get().fetchAccounts();
+        await get().fetchAccounts({ fresh: true });
         return account;
     },
 
@@ -616,15 +540,39 @@ async function applyAccountSwitch<T extends { account: Account }>(
     }
 }
 
+// Re-read after the write: a previous (even completed) debounced read can
+// still refer to the old list. Only this refresh may accept expected empties.
+async function reconcileDeletedAccounts(ids: string[]) {
+  const store = useAccountStore.getState();
+  const previous = store.currentAccountsByTarget;
+  const removed = new Set(ids);
+  await store.fetchAccounts({
+    fresh: true,
+    allowEmpty: store.accounts.every(account => removed.has(account.id)),
+  });
+  await Promise.all(currentTargets.map(target => store.fetchCurrentAccount(target, {
+    fresh: true,
+    allowEmpty: removed.has(previous[target]?.id ?? ''),
+  })));
+  await emitAccountsChanged({ platformId: 'antigravity', reason: 'delete' });
+  await notifyChangedTargets(previous);
+}
+
+async function notifyChangedTargets(previous: CurrentAccountsByTarget) {
+  for (const target of currentTargets) {
+    const accountId = useAccountStore.getState().currentAccountsByTarget[target]?.id ?? null;
+    if (accountId !== (previous[target]?.id ?? null)) {
+      await emitCurrentAccountChanged({ platformId: target, accountId, reason: 'delete' });
+    }
+  }
+}
+
 export async function refreshAfterAntigravityDeletion() {
   const store = useAccountStore.getState();
   const previous = store.currentAccountsByTarget;
   await store.fetchAccounts({ background: true, fresh: true, allowEmpty: true });
   for (const target of currentTargets) {
     await store.fetchCurrentAccount(target, { fresh: true, allowEmpty: true });
-    const accountId = useAccountStore.getState().currentAccountsByTarget[target]?.id ?? null;
-    if (accountId !== (previous[target]?.id ?? null)) {
-      await emitCurrentAccountChanged({ platformId: target, accountId, reason: 'delete' });
-    }
   }
+  await notifyChangedTargets(previous);
 }

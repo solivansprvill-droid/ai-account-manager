@@ -2,6 +2,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
+const { windowsSigning, stagedCli } = require('./release/windows-signing.cjs');
+
 const macTargets = ['aarch64-apple-darwin', 'x86_64-apple-darwin'];
 // Tauri copies external binaries into Cargo's output directory. Keep its copy
 // separate from the executable Cargo just built in the same directory.
@@ -28,6 +30,8 @@ function prepareCockpitCliBundle({ args, platform, repoRoot, run, toolchainOptio
 
   const debug = tauriArgs.includes('--debug') || tauriArgs.includes('-d');
   const profile = debug ? 'debug' : 'release';
+  const signing = !debug && target.endsWith('-pc-windows-msvc')
+    ? windowsSigning(toolchainOptions?.env ?? process.env) : null;
   const targetDir = path.resolve(repoRoot, process.env.CARGO_TARGET_DIR || 'target');
   const executable = target.endsWith('-pc-windows-msvc') ? 'cockpit-cli.exe' : 'cockpit-cli';
   const binary = (triple) => path.join(targetDir, triple || '', profile, executable);
@@ -59,7 +63,14 @@ function prepareCockpitCliBundle({ args, platform, repoRoot, run, toolchainOptio
   stage(buildTarget, target);
   const configPath = path.join(directory, `tauri.${target}.conf.json`);
   const source = path.relative(path.join(repoRoot, 'src-tauri'), path.join(directory, bundledName));
-  fs.writeFileSync(configPath, JSON.stringify({ bundle: { externalBin: [source.split(path.sep).join('/')] } }));
+  const bundle = { externalBin: [source.split(path.sep).join('/')] };
+  if (signing) {
+    // Sign the staged sidecar, not Cargo's cache. Tauri signs the app and installers.
+    run('pwsh', ['-NoProfile', '-NonInteractive', '-File', path.join(repoRoot, 'scripts/release/windows-signing.ps1'),
+      '-Action', 'SignCli', '-Path', stagedCli(repoRoot, target)]);
+    bundle.windows = signing;
+  }
+  fs.writeFileSync(configPath, JSON.stringify({ bundle }));
   return [...tauriArgs, '--config', path.relative(repoRoot, configPath), ...args.slice(tauriArgs.length)];
 }
 

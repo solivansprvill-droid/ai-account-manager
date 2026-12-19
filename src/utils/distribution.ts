@@ -6,8 +6,9 @@ export const UPDATER_ENABLED = Boolean(
   config.bundle.createUpdaterArtifacts && config.plugins.updater.endpoints.length,
 );
 
-// The bundled changelog also contains releases from upstream.
-const publishedVersions = new Set(['1.6.2']);
+// Keep the current tagged build in sync with Tauri. Changelogs also include
+// upstream versions, so don't assume all older entries are our own releases.
+const publishedVersions = new Set(['1.6.2', '1.6.3', config.version]);
 
 export function hasPublishedRelease(version: string): boolean {
   return publishedVersions.has(version.trim());

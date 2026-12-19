@@ -7,6 +7,10 @@ import { resolveUpdaterDownloadUrl } from '../src/utils/updaterReleaseNotes';
 import { isTopPromoAdVisibleOnPage } from '../src/utils/topPromoTargeting';
 
 test('only published versions link to a tag of this distribution', () => {
+  const current = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8')).version;
+  assert.equal(hasPublishedRelease(current), true);
+  assert.equal(resolveUpdaterDownloadUrl(current), RELEASES_URL + '/tag/v' + current);
+  assert.equal(resolveUpdaterDownloadUrl(' 1.6.3 '), RELEASES_URL + '/tag/v1.6.3');
   assert.equal(resolveUpdaterDownloadUrl(' 1.6.2 '),
     'https://github.com/solivansprvill-droid/ai-account-manager/releases/tag/v1.6.2');
   for (const version of ['1.3.1', '', 'unknown']) {

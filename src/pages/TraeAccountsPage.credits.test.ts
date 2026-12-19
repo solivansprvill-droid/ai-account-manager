@@ -29,7 +29,12 @@ before(async () => {
   });
   // Server rendering exercises the real page and its view preferences without invoking Tauri.
   server = await createServer({
-    server: { middlewareMode: true, watch: null, hmr: false },
+    // This SSR-only fixture needs JSX, not the browser dev server's React prebundle.
+    // Loading it can require access to ancestor directories on restricted Windows profiles.
+    configFile: false,
+    esbuild: { jsx: 'automatic' },
+    resolve: { dedupe: ['react', 'react-dom', 'scheduler'] },
+    server: { middlewareMode: true, watch: null, hmr: false, ws: false },
     optimizeDeps: { noDiscovery: true, include: [] },
     appType: 'custom',
   });

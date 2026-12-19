@@ -7,11 +7,42 @@ const { spawnSync } = require("node:child_process");
 const test = require("node:test");
 
 const workflowPath = path.join(__dirname, "..", "..", ".github", "workflows", "release.yml");
-const workflow = fs.readFileSync(workflowPath, "utf8");
+const workflow = fs.readFileSync(workflowPath, "utf8").replace(/\r\n/g, "\n");
 const repoRoot = path.resolve(__dirname, "../..");
-const bash = process.platform === "win32"
-  ? path.join(process.env.ProgramFiles, "Git", "bin", "bash.exe")
-  : "bash";
+
+let cachedBash;
+function findBash() {
+  if (cachedBash) return cachedBash;
+  if (process.env.GIT_BASH_PATH) return process.env.GIT_BASH_PATH;
+  if (process.platform !== "win32") return "bash";
+
+  // Windows' System32/bash.exe launches WSL, not Git Bash. Portable Git
+  // distributions may ship Bash only as usr/bin/sh.exe.
+  const dirs = (process.env.PATH || "").split(path.delimiter)
+    .map(dir => dir.replace(/^"|"$/g, ""))
+    .filter(dir => path.isAbsolute(dir) && !/[\\/]System32[\\/]?$/i.test(dir));
+  const roots = [process.env.ProgramFiles, process.env["ProgramFiles(x86)"]]
+    .filter(Boolean).map(dir => path.join(dir, "Git"));
+  if (process.env.LOCALAPPDATA) roots.push(path.join(process.env.LOCALAPPDATA, "Programs", "Git"));
+  for (const dir of dirs) {
+    if (fs.existsSync(path.join(dir, "git.exe"))) {
+      roots.push(path.resolve(dir, /[\\/]mingw(?:32|64)[\\/]bin[\\/]?$/i.test(dir) ? "../.." : ".."));
+    }
+  }
+  for (const root of roots) dirs.push(path.join(root, "bin"), path.join(root, "usr", "bin"));
+  for (const dir of new Set(dirs)) {
+    for (const name of ["bash.exe", "sh.exe"]) {
+      const file = path.join(dir, name);
+      if (!fs.existsSync(file)) continue;
+      const probe = spawnSync(file, ["--noprofile", "--norc", "-c", 'test -n "$BASH_VERSION"'], { timeout: 5000 });
+      if (probe.status === 0) {
+        cachedBash = file;
+        return file;
+      }
+    }
+  }
+  throw new Error("Git Bash not found. Install Git for Windows or set GIT_BASH_PATH to bash.exe.");
+}
 
 function jobBody(name, nextName) {
   const startMarker = `  ${name}:`;
@@ -185,7 +216,7 @@ test("finalizes from one download, checksums the freshly generated manifest and 
     'gh() { test "$1 $2" = "release download" || return 99; echo "DOWNLOAD"; cp draft/* release-assets/; }',
     'node() { if [[ "$1" == scripts/release/upload_release_assets.cjs ]]; then echo "UPLOAD $*"; else "$NODE_BIN" "$REPO_ROOT/$1" "${@:2}"; fi; }',
   ];
-  const run = () => spawnSync(bash, ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", [...fakeCommands, ...scripts].join("\n")], {
+  const run = () => spawnSync(findBash(), ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", [...fakeCommands, ...scripts].join("\n")], {
     cwd: directory,
     encoding: "utf8",
     env: { ...process.env, NODE_BIN: process.execPath, REPO_ROOT: repoRoot, VERSION: "1.2.3", GITHUB_REPOSITORY: "example/cockpit-tools" },
@@ -216,7 +247,7 @@ test("finalizes from one download, checksums the freshly generated manifest and 
 function runPublishJob(overrides = {}) {
   const scripts = shellScripts(jobBody("publish-release", "update-homebrew-cask"));
   assert.equal(scripts.length, 2, "expected publication and verification shell steps");
-  const result = spawnSync(bash, ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", `
+  const result = spawnSync(findBash(), ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", `
     gh() {
       case "$1 $2" in
         "release view") printf '%s\\n' "$TEST_DRAFT"; return "$TEST_VIEW_STATUS" ;;
