@@ -509,6 +509,10 @@ codex mcp add cockpit-tools -- "/绝对路径/cockpit-cli" mcp
 
 ---
 
+## 官网
+
+https://ai-account-manager.malehaamshf.workers.dev
+
 ## 店铺
 
 - 人工智能小铺：https://pay.ldxp.cn/shop/86CA7TA7
