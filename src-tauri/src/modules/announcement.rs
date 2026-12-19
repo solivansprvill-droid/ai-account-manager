@@ -9,16 +9,9 @@ use super::logger;
 
 // Custom build: ads/announcements are embedded locally (shop links) and are
 // never fetched from the upstream remote announcements file.
-#[allow(dead_code)]
-const ANNOUNCEMENT_URL: &str =
-    "https://raw.githubusercontent.com/jlcodes99/cockpit-tools/main/announcements.json";
 const EMBEDDED_ANNOUNCEMENTS: &str = include_str!("../../../announcements.json");
-const ANNOUNCEMENT_CACHE_FILE: &str = "announcement_cache.json";
-const ANNOUNCEMENT_FORCE_REFRESH_ATTEMPTS_FILE: &str =
-    "announcement_force_refresh_attempt_versions.json";
 const ANNOUNCEMENT_READ_IDS_FILE: &str = "announcement_read_ids.json";
 const ANNOUNCEMENT_LOCAL_OVERRIDE_FILE: &str = "announcements.local.json";
-const CACHE_TTL_MS: i64 = 3_600_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -272,20 +265,6 @@ struct AnnouncementResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct AnnouncementCache {
-    pub time: i64,
-    pub data: AnnouncementResponse,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AnnouncementCacheLegacy {
-    pub time: i64,
-    pub data: Vec<Announcement>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct AnnouncementState {
     pub announcements: Vec<Announcement>,
     pub unread_ids: Vec<String>,
@@ -319,14 +298,6 @@ fn get_shared_dir() -> Result<PathBuf, String> {
         fs::create_dir_all(&dir).map_err(|e| format!("创建公告目录失败: {}", e))?;
     }
     Ok(dir)
-}
-
-fn get_cache_path() -> Result<PathBuf, String> {
-    Ok(get_shared_dir()?.join(ANNOUNCEMENT_CACHE_FILE))
-}
-
-fn get_force_refresh_attempts_path() -> Result<PathBuf, String> {
-    Ok(get_shared_dir()?.join(ANNOUNCEMENT_FORCE_REFRESH_ATTEMPTS_FILE))
 }
 
 fn get_read_ids_path() -> Result<PathBuf, String> {
@@ -374,143 +345,6 @@ fn load_local_announcements() -> Result<Option<AnnouncementResponse>, String> {
     }
 
     Ok(None)
-}
-
-fn load_cache() -> Result<Option<AnnouncementCache>, String> {
-    let path = get_cache_path()?;
-    if !path.exists() {
-        return Ok(None);
-    }
-    let content = fs::read_to_string(&path).map_err(|e| format!("读取公告缓存失败: {}", e))?;
-    if content.trim().is_empty() {
-        return Ok(None);
-    }
-    if let Ok(cache) = serde_json::from_str::<AnnouncementCache>(&content) {
-        return Ok(Some(cache));
-    }
-
-    if let Ok(legacy) = serde_json::from_str::<AnnouncementCacheLegacy>(&content) {
-        return Ok(Some(AnnouncementCache {
-            time: legacy.time,
-            data: AnnouncementResponse {
-                version: String::new(),
-                force_refresh_versions: Vec::new(),
-                announcements: legacy.data,
-                top_right_ad: None,
-                api_relay_enabled: default_true(),
-                top_right_ads_enabled: default_true(),
-                top_right_ads: Vec::new(),
-                sponsor_module: None,
-            },
-        }));
-    }
-
-    match crate::modules::atomic_write::quarantine_file(&path, "invalid-json") {
-        Ok(Some(backup_path)) => logger::log_warn(&format!(
-            "[Announcement] 公告缓存解析失败，已隔离并忽略缓存: path={}, backup={}",
-            path.display(),
-            backup_path.display()
-        )),
-        Ok(None) => logger::log_warn(&format!(
-            "[Announcement] 公告缓存解析失败，文件已不存在，忽略缓存: path={}",
-            path.display()
-        )),
-        Err(error) => logger::log_warn(&format!(
-            "[Announcement] 公告缓存解析失败，隔离失败，忽略缓存: path={}, error={}",
-            path.display(),
-            error
-        )),
-    }
-    Ok(None)
-}
-
-fn save_cache(payload: &AnnouncementResponse) -> Result<(), String> {
-    let cache = AnnouncementCache {
-        time: Utc::now().timestamp_millis(),
-        data: payload.clone(),
-    };
-    let content =
-        serde_json::to_string_pretty(&cache).map_err(|e| format!("序列化公告缓存失败: {}", e))?;
-    crate::modules::atomic_write::write_string_atomic(&get_cache_path()?, &content)
-        .map_err(|e| format!("写入公告缓存失败: {}", e))
-}
-
-fn remove_cache() -> Result<(), String> {
-    let path = get_cache_path()?;
-    if path.exists() {
-        fs::remove_file(path).map_err(|e| format!("删除公告缓存失败: {}", e))?;
-    }
-    Ok(())
-}
-
-fn load_force_refresh_attempt_versions() -> Result<Vec<String>, String> {
-    let path = get_force_refresh_attempts_path()?;
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-    let content =
-        fs::read_to_string(&path).map_err(|e| format!("读取公告强刷版本状态失败: {}", e))?;
-    if content.trim().is_empty() {
-        return Ok(Vec::new());
-    }
-    match serde_json::from_str::<Vec<String>>(&content) {
-        Ok(versions) => Ok(versions),
-        Err(error) => {
-            match crate::modules::atomic_write::quarantine_file(&path, "invalid-json") {
-                Ok(Some(backup_path)) => logger::log_warn(&format!(
-                    "[Announcement] 公告强刷版本状态解析失败，已隔离并重建: path={}, backup={}, error={}",
-                    path.display(),
-                    backup_path.display(),
-                    error
-                )),
-                Ok(None) => logger::log_warn(&format!(
-                    "[Announcement] 公告强刷版本状态解析失败，文件已不存在，将重建: path={}, error={}",
-                    path.display(),
-                    error
-                )),
-                Err(backup_error) => logger::log_warn(&format!(
-                    "[Announcement] 公告强刷版本状态解析失败且隔离失败，将重建: path={}, parse_error={}, backup_error={}",
-                    path.display(),
-                    error,
-                    backup_error
-                )),
-            }
-            Ok(Vec::new())
-        }
-    }
-}
-
-fn save_force_refresh_attempt_versions(versions: &[String]) -> Result<(), String> {
-    let content = serde_json::to_string_pretty(versions)
-        .map_err(|e| format!("序列化公告强刷版本状态失败: {}", e))?;
-    crate::modules::atomic_write::write_string_atomic(&get_force_refresh_attempts_path()?, &content)
-        .map_err(|e| format!("写入公告强刷版本状态失败: {}", e))
-}
-
-fn has_attempted_force_refresh_for_version(current_version: &str) -> Result<bool, String> {
-    let current_version = current_version.trim();
-    if current_version.is_empty() {
-        return Ok(true);
-    }
-    Ok(load_force_refresh_attempt_versions()?
-        .iter()
-        .any(|version| version.trim() == current_version))
-}
-
-fn mark_force_refresh_attempted_for_version(current_version: &str) -> Result<(), String> {
-    let current_version = current_version.trim();
-    if current_version.is_empty() {
-        return Ok(());
-    }
-    let mut versions = load_force_refresh_attempt_versions()?;
-    if !versions
-        .iter()
-        .any(|version| version.trim() == current_version)
-    {
-        versions.push(current_version.to_string());
-        save_force_refresh_attempt_versions(&versions)?;
-    }
-    Ok(())
 }
 
 fn get_read_ids() -> Result<Vec<String>, String> {
@@ -951,100 +785,6 @@ fn filter_sponsor_module(
     Some(module)
 }
 
-async fn fetch_remote_announcements() -> Result<AnnouncementResponse, String> {
-    logger::log_info("[Announcement] 从远端拉取公告");
-
-    let client = reqwest::Client::builder()
-        .user_agent("Cockpit-Tools")
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| format!("创建公告 HTTP 客户端失败: {}", e))?;
-
-    let url = format!("{}?t={}", ANNOUNCEMENT_URL, Utc::now().timestamp_millis());
-
-    let response = client
-        .get(url)
-        .header("Cache-Control", "no-cache")
-        .header("Pragma", "no-cache")
-        .send()
-        .await
-        .map_err(|e| format!("拉取远端公告失败: {}", e))?;
-
-    if !response.status().is_success() {
-        return Err(format!("远端公告接口返回异常状态: {}", response.status()));
-    }
-
-    response
-        .json()
-        .await
-        .map_err(|e| format!("解析远端公告失败: {}", e))
-}
-
-fn should_force_refresh_for_version(payload: &AnnouncementResponse, current_version: &str) -> bool {
-    payload
-        .force_refresh_versions
-        .iter()
-        .map(|pattern| pattern.trim())
-        .filter(|pattern| !pattern.is_empty())
-        .any(|pattern| match_version(current_version, pattern))
-}
-
-async fn try_load_force_refreshed_announcements(
-    current_version: &str,
-    cache_is_fresh: bool,
-) -> Result<Option<AnnouncementResponse>, String> {
-    if has_attempted_force_refresh_for_version(current_version)? {
-        return Ok(None);
-    }
-
-    match fetch_remote_announcements().await {
-        Ok(payload) => {
-            if let Err(err) = mark_force_refresh_attempted_for_version(current_version) {
-                logger::log_warn(&format!(
-                    "[Announcement] 记录版本强刷检查状态失败: version={}, error={}",
-                    current_version, err
-                ));
-            }
-
-            if should_force_refresh_for_version(&payload, current_version) {
-                logger::log_info(&format!(
-                    "[Announcement] 当前版本命中强刷配置，已刷新远端公告缓存: version={}",
-                    current_version
-                ));
-                if let Err(err) = save_cache(&payload) {
-                    logger::log_warn(&format!("[Announcement] 保存公告缓存失败: {}", err));
-                }
-                return Ok(Some(payload));
-            }
-
-            logger::log_info(&format!(
-                "[Announcement] 当前版本未命中强刷配置: version={}",
-                current_version
-            ));
-            if !cache_is_fresh {
-                if let Err(err) = save_cache(&payload) {
-                    logger::log_warn(&format!("[Announcement] 保存公告缓存失败: {}", err));
-                }
-                return Ok(Some(payload));
-            }
-            Ok(None)
-        }
-        Err(err) => {
-            if let Err(mark_err) = mark_force_refresh_attempted_for_version(current_version) {
-                logger::log_warn(&format!(
-                    "[Announcement] 记录版本强刷失败状态失败: version={}, error={}",
-                    current_version, mark_err
-                ));
-            }
-            logger::log_warn(&format!(
-                "[Announcement] 版本强刷检查拉取远端失败，将继续使用缓存: version={}, error={}",
-                current_version, err
-            ));
-            Ok(None)
-        }
-    }
-}
-
 async fn load_announcements_raw() -> Result<AnnouncementResponse, String> {
     if let Some(local_data) = load_local_announcements()? {
         return Ok(local_data);
@@ -1052,59 +792,8 @@ async fn load_announcements_raw() -> Result<AnnouncementResponse, String> {
 
     // Custom build: always use the embedded local announcements (shop ads);
     // do not fetch upstream remote ads or fall back to a stale remote cache.
-    return serde_json::from_str::<AnnouncementResponse>(EMBEDDED_ANNOUNCEMENTS)
-        .map_err(|e| format!("解析内嵌公告失败: {}", e));
-
-    let current_version = env!("CARGO_PKG_VERSION");
-    let cached = load_cache()?;
-    let cache_is_fresh = cached
-        .as_ref()
-        .map(|cache| Utc::now().timestamp_millis() - cache.time < CACHE_TTL_MS)
-        .unwrap_or(false);
-
-    let external_network_enabled =
-        crate::modules::config::get_user_config().external_network_enabled;
-
-    // #1104: when external network is disabled, never hit remote announcement URLs.
-    if !external_network_enabled {
-        if let Some(cache) = cached {
-            logger::log_info("[Announcement] 外连已关闭，使用本地缓存公告");
-            return Ok(cache.data);
-        }
-        return Err("外连已关闭，无法拉取远端公告".to_string());
-    }
-
-    if let Some(payload) =
-        try_load_force_refreshed_announcements(current_version, cache_is_fresh).await?
-    {
-        return Ok(payload);
-    }
-
-    if let Some(cache) = cached {
-        if cache_is_fresh {
-            logger::log_info("[Announcement] 使用本地缓存公告");
-            return Ok(cache.data);
-        }
-    }
-
-    match fetch_remote_announcements().await {
-        Ok(payload) => {
-            if let Err(err) = save_cache(&payload) {
-                logger::log_warn(&format!("[Announcement] 保存公告缓存失败: {}", err));
-            }
-            Ok(payload)
-        }
-        Err(err) => {
-            logger::log_warn(&format!(
-                "[Announcement] 拉取远端公告失败，尝试回退缓存: {}",
-                err
-            ));
-            if let Some(cache) = load_cache()? {
-                return Ok(cache.data);
-            }
-            Err(err)
-        }
-    }
+    serde_json::from_str::<AnnouncementResponse>(EMBEDDED_ANNOUNCEMENTS)
+        .map_err(|e| format!("解析内嵌公告失败: {}", e))
 }
 
 pub async fn get_announcement_state() -> Result<AnnouncementState, String> {
@@ -1190,12 +879,10 @@ pub async fn sync_sponsor_routes_from_announcements(
 }
 
 pub async fn force_refresh_sponsor_module() -> Result<SponsorModuleState, String> {
-    remove_cache()?;
     get_sponsor_module_state().await
 }
 
 pub async fn force_refresh_top_right_ad() -> Result<TopRightAdState, String> {
-    remove_cache()?;
     get_top_right_ad_state().await
 }
 
@@ -1218,6 +905,5 @@ pub async fn mark_all_announcements_as_read() -> Result<(), String> {
 }
 
 pub async fn force_refresh_announcements() -> Result<AnnouncementState, String> {
-    remove_cache()?;
     get_announcement_state().await
 }

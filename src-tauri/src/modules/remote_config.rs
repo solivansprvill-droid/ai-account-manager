@@ -7,11 +7,8 @@ use std::path::{Path, PathBuf};
 use super::config;
 use super::logger;
 
-const REMOTE_CONFIG_URL: &str =
-    "https://raw.githubusercontent.com/jlcodes99/cockpit-tools/main/remote-config.json";
-const REMOTE_CONFIG_CACHE_FILE: &str = "remote_config_cache.json";
+const BUNDLED_CONFIG: &str = include_str!("../../../remote-config.json");
 const REMOTE_CONFIG_LOCAL_OVERRIDE_FILE: &str = "remote-config.local.json";
-const CACHE_TTL_MS: i64 = 3_600_000;
 const DEFAULT_REFRESH_INTERVAL_MS: i64 = 3_600_000;
 const BUILTIN_HIDDEN_PLATFORM_IDS: &[&str] = &[];
 const NEVER_REMOTE_HIDE_PLATFORM_IDS: &[&str] = &["claude_manager"];
@@ -88,13 +85,6 @@ pub struct RemoteConfigPayload {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct RemoteConfigCache {
-    pub time: i64,
-    pub data: RemoteConfigPayload,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct RemoteConfigAppliedRule {
     pub platform_ids: Vec<String>,
     #[serde(default)]
@@ -118,19 +108,6 @@ fn default_target_versions() -> String {
     "*".to_string()
 }
 
-fn empty_payload() -> RemoteConfigPayload {
-    RemoteConfigPayload {
-        version: String::new(),
-        codex_oauth_app_version: DEFAULT_CODEX_OAUTH_APP_VERSION.to_string(),
-        codex_model_catalog_source: None,
-        refresh_interval_ms: Some(DEFAULT_REFRESH_INTERVAL_MS),
-        hidden_platform_ids: Vec::new(),
-        platforms: BTreeMap::new(),
-        rules: Vec::new(),
-        update_prompt: None,
-    }
-}
-
 pub fn normalize_codex_oauth_app_version(value: &str) -> Option<String> {
     let value = value.trim();
     if value.is_empty() || value.len() > 64 || !value.is_ascii() {
@@ -151,10 +128,8 @@ pub fn cached_codex_oauth_app_version() -> String {
             return version;
         }
     }
-    if let Ok(Some(cache)) = load_cache() {
-        if let Some(version) =
-            normalize_codex_oauth_app_version(&cache.data.codex_oauth_app_version)
-        {
+    if let Ok(payload) = bundled_payload() {
+        if let Some(version) = normalize_codex_oauth_app_version(&payload.codex_oauth_app_version) {
             return version;
         }
     }
@@ -167,10 +142,6 @@ fn get_shared_dir() -> Result<PathBuf, String> {
         fs::create_dir_all(&dir).map_err(|e| format!("创建远端配置目录失败: {}", e))?;
     }
     Ok(dir)
-}
-
-fn get_cache_path() -> Result<PathBuf, String> {
-    Ok(get_shared_dir()?.join(REMOTE_CONFIG_CACHE_FILE))
 }
 
 fn get_local_override_path() -> Result<PathBuf, String> {
@@ -214,77 +185,6 @@ fn load_local_remote_config() -> Result<Option<RemoteConfigPayload>, String> {
     }
 
     Ok(None)
-}
-
-fn load_cache() -> Result<Option<RemoteConfigCache>, String> {
-    let path = get_cache_path()?;
-    if !path.exists() {
-        return Ok(None);
-    }
-    let content = fs::read_to_string(&path).map_err(|e| format!("读取远端配置缓存失败: {}", e))?;
-    if content.trim().is_empty() {
-        return Ok(None);
-    }
-    if let Ok(cache) = serde_json::from_str::<RemoteConfigCache>(&content) {
-        return Ok(Some(cache));
-    }
-
-    match crate::modules::atomic_write::quarantine_file(&path, "invalid-json") {
-        Ok(Some(backup_path)) => logger::log_warn(&format!(
-            "[RemoteConfig] 缓存解析失败，已隔离并忽略: path={}, backup={}",
-            path.display(),
-            backup_path.display()
-        )),
-        Ok(None) => logger::log_warn(&format!(
-            "[RemoteConfig] 缓存解析失败，文件已不存在，忽略: path={}",
-            path.display()
-        )),
-        Err(error) => logger::log_warn(&format!(
-            "[RemoteConfig] 缓存解析失败，隔离失败，忽略: path={}, error={}",
-            path.display(),
-            error
-        )),
-    }
-    Ok(None)
-}
-
-fn save_cache(payload: &RemoteConfigPayload) -> Result<(), String> {
-    let cache = RemoteConfigCache {
-        time: Utc::now().timestamp_millis(),
-        data: payload.clone(),
-    };
-    let content = serde_json::to_string_pretty(&cache)
-        .map_err(|e| format!("序列化远端配置缓存失败: {}", e))?;
-    crate::modules::atomic_write::write_string_atomic(&get_cache_path()?, &content)
-        .map_err(|e| format!("写入远端配置缓存失败: {}", e))
-}
-
-async fn fetch_remote_config() -> Result<RemoteConfigPayload, String> {
-    logger::log_info("[RemoteConfig] 从远端拉取配置");
-
-    let client = reqwest::Client::builder()
-        .user_agent("Cockpit-Tools")
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| format!("创建远端配置 HTTP 客户端失败: {}", e))?;
-
-    let url = format!("{}?t={}", REMOTE_CONFIG_URL, Utc::now().timestamp_millis());
-    let response = client
-        .get(url)
-        .header("Cache-Control", "no-cache")
-        .header("Pragma", "no-cache")
-        .send()
-        .await
-        .map_err(|e| format!("拉取远端配置失败: {}", e))?;
-
-    if !response.status().is_success() {
-        return Err(format!("远端配置接口返回异常状态: {}", response.status()));
-    }
-
-    response
-        .json()
-        .await
-        .map_err(|e| format!("解析远端配置失败: {}", e))
 }
 
 fn current_os() -> String {
@@ -548,54 +448,25 @@ fn build_state(payload: RemoteConfigPayload, updated_at: i64) -> RemoteConfigSta
     }
 }
 
-async fn load_remote_config_raw(force_refresh: bool) -> Result<(RemoteConfigPayload, i64), String> {
-    if let Some(local_data) = load_local_remote_config()? {
-        return Ok((local_data, Utc::now().timestamp_millis()));
-    }
+fn bundled_payload() -> Result<RemoteConfigPayload, String> {
+    serde_json::from_str(BUNDLED_CONFIG).map_err(|e| format!("解析内置平台配置失败: {e}"))
+}
 
-    let cached = load_cache()?;
-    let cache_is_fresh = cached
-        .as_ref()
-        .map(|cache| Utc::now().timestamp_millis() - cache.time < CACHE_TTL_MS)
-        .unwrap_or(false);
-
-    if !force_refresh {
-        if let Some(cache) = cached.as_ref() {
-            if cache_is_fresh {
-                logger::log_info("[RemoteConfig] 使用本地缓存配置");
-                return Ok((cache.data.clone(), cache.time));
-            }
-        }
-    }
-
-    match fetch_remote_config().await {
-        Ok(payload) => {
-            let updated_at = Utc::now().timestamp_millis();
-            if let Err(err) = save_cache(&payload) {
-                logger::log_warn(&format!("[RemoteConfig] 保存缓存失败: {}", err));
-            }
-            Ok((payload, updated_at))
-        }
-        Err(err) => {
-            logger::log_warn(&format!(
-                "[RemoteConfig] 拉取远端配置失败，尝试回退缓存: {}",
-                err
-            ));
-            if let Some(cache) = cached {
-                return Ok((cache.data, cache.time));
-            }
-            Ok((empty_payload(), Utc::now().timestamp_millis()))
-        }
-    }
+fn load_remote_config_raw() -> Result<(RemoteConfigPayload, i64), String> {
+    let payload = match load_local_remote_config()? {
+        Some(local) => local,
+        None => bundled_payload()?,
+    };
+    Ok((payload, Utc::now().timestamp_millis()))
 }
 
 pub async fn get_remote_config_state() -> Result<RemoteConfigState, String> {
-    let (payload, updated_at) = load_remote_config_raw(false).await?;
+    let (payload, updated_at) = load_remote_config_raw()?;
     Ok(build_state(payload, updated_at))
 }
 
 pub(super) async fn prefers_project_codex_model_catalog() -> bool {
-    match load_remote_config_raw(false).await {
+    match load_remote_config_raw() {
         Ok((payload, _)) => payload.codex_model_catalog_source.as_deref() == Some("project"),
         Err(error) => {
             logger::log_warn(&format!("[RemoteConfig] Codex catalog source unavailable: {error}"));
@@ -605,6 +476,6 @@ pub(super) async fn prefers_project_codex_model_catalog() -> bool {
 }
 
 pub async fn force_refresh_remote_config_state() -> Result<RemoteConfigState, String> {
-    let (payload, updated_at) = load_remote_config_raw(true).await?;
+    let (payload, updated_at) = load_remote_config_raw()?;
     Ok(build_state(payload, updated_at))
 }
