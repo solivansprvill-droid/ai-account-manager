@@ -924,7 +924,7 @@
         "launchFailed": "Browser tidak dapat dibuka. Coba lagi."
       }
     },
-    "appName": "Cockpit Tools​",
+    "appName": "AI 账号管理器",
     "collapse": "Ciutkan",
     "confirmDelete": "Konfirmasi Hapus",
     "confirmDeleteTag": "Konfirmasi Hapus Tag",
@@ -2060,7 +2060,7 @@
       "proxyUrlRequired": "URL Proxy tidak boleh kosong saat proxy global diaktifkan."
     },
     "about": {
-      "appName": "Cockpit Tools​",
+      "appName": "AI 账号管理器",
       "slogan": "Solusi Akun Profesional",
       "author": "Pengembang",
       "wechat": "WeChat​",
