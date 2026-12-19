@@ -17,6 +17,7 @@ function writeFile(filePath, content = 'asset') {
 }
 
 test('normalizes release asset names to the stable GitHub form', () => {
+  assert.equal(normalizeReleaseAssetName('AI 账号管理器_1.6.3_x64-setup.exe'), 'AI.Account.Manager_1.6.3_x64-setup.exe');
   assert.equal(
     normalizeReleaseAssetName('Cockpit Tools_1.2.3_x64-setup.exe'),
     'Cockpit.Tools_1.2.3_x64-setup.exe',

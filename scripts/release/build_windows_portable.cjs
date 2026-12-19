@@ -2,12 +2,13 @@
 
 // Build a Windows portable archive from the files emitted by `tauri build`.
 // The archive mirrors the layout used by the installed Tauri application:
-// the executable and native DLLs are at the root, with Tauri resources in
-// the sibling `resources` directory.
+// Windows resolves bundle.resources destinations relative to the executable.
 
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
+const { bundle, productName } = require('../../src-tauri/tauri.conf.json');
+const tauriDir = path.resolve(__dirname, '../../src-tauri');
 
 function parseArgs(argv) {
   const args = {};
@@ -62,7 +63,7 @@ function listFilesRecursive(rootDir) {
   return result;
 }
 
-function collectPortableFiles({ releaseDir, executablePath }) {
+function collectPortableFiles({ releaseDir, executablePath, resources = bundle.resources }) {
   const files = [{ sourcePath: executablePath, archivePath: path.basename(executablePath) }];
   const cli = path.join(releaseDir, 'cockpit-cli.exe');
   if (!fs.statSync(cli, { throwIfNoEntry: false })?.isFile()) {
@@ -94,6 +95,25 @@ function collectPortableFiles({ releaseDir, executablePath }) {
         archivePath: entry.name,
       });
     }
+  }
+
+  if (!resources || Array.isArray(resources) || !Object.keys(resources).length) {
+    throw new Error('Expected a non-empty Tauri bundle.resources mapping');
+  }
+  const names = new Set(['readme.txt', ...files.map(file => file.archivePath.toLowerCase())]);
+  for (const [source, destination] of Object.entries(resources)) {
+    const sourcePath = path.resolve(tauriDir, source);
+    const archivePath = destination.replaceAll('\\', '/');
+    if (!fs.statSync(sourcePath, { throwIfNoEntry: false })?.isFile()) {
+      throw new Error('Missing Tauri resource: ' + source);
+    }
+    if (path.win32.isAbsolute(destination) || archivePath.split('/').some(p => !p || p === '.' || p === '..')) {
+      throw new Error('Invalid Tauri destination: ' + destination);
+    }
+    const key = archivePath.toLowerCase();
+    if (names.has(key)) throw new Error('Duplicate portable destination: ' + destination);
+    names.add(key);
+    files.push({ sourcePath, archivePath });
   }
 
   return files.sort((left, right) => left.archivePath.localeCompare(right.archivePath));
@@ -200,7 +220,7 @@ function buildWindowsPortableArchive({ releaseDir, outputDir, version, executabl
   const releaseRoot = path.resolve(releaseDir);
   const executablePath = findExecutable(releaseRoot, executable && path.resolve(executable));
   const files = collectPortableFiles({ releaseDir: releaseRoot, executablePath });
-  const archiveRoot = `Cockpit.Tools_${version}_x64-portable`;
+  const archiveRoot = `AI.Account.Manager_${version}_x64-portable`;
   const entries = files.map((file) => ({
     sourcePath: file.sourcePath,
     archivePath: path.join(archiveRoot, file.archivePath),
@@ -208,7 +228,7 @@ function buildWindowsPortableArchive({ releaseDir, outputDir, version, executabl
   entries.push({
     archivePath: path.join(archiveRoot, 'README.txt'),
     content: Buffer.from(
-      'Cockpit Tools portable edition\r\n\r\n' +
+      productName + ' portable edition\r\n\r\n' +
       `Extract this folder and run ${path.basename(executablePath)}.\r\n` +
         'Windows 10/11 with Microsoft Edge WebView2 Runtime is required.\r\n' +
         '账号和配置仍按当前 Windows 用户目录保存，不会随 ZIP 文件夹自动迁移。\r\n',

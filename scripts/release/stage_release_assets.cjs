@@ -58,6 +58,7 @@ function listFilesRecursive(rootDir) {
 function normalizeReleaseAssetName(fileName) {
   return fileName
     .trim()
+    .replace(/^AI[. ]账号管理器(?=[_-])/, 'AI.Account.Manager')
     .replace(/\s+/g, '.')
     .replace(/[()[\]{}]/g, '.')
     .replace(/\.{2,}/g, '.')

@@ -6,6 +6,8 @@ const test = require('node:test');
 
 const { buildWindowsPortableArchive, collectPortableFiles } = require('./build_windows_portable.cjs');
 
+const { resources } = require('../../src-tauri/tauri.conf.json').bundle;
+
 test('builds a portable archive with the executable, resources and loader DLL', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cockpit-portable-'));
   const releaseDir = path.join(root, 'release');
@@ -22,7 +24,7 @@ test('builds a portable archive with the executable, resources and loader DLL', 
     collectPortableFiles({
       releaseDir,
       executablePath: path.join(releaseDir, 'cockpit_tools.exe'),
-    }).map((file) => file.archivePath),
+    }).map((file) => file.archivePath).filter(name => !Object.values(resources).includes(name)),
     ['cockpit_tools.exe', 'cockpit-cli-bundled.exe', 'resources/scripts/helper.cjs', 'resources/sidecar.exe', 'WebView2Loader.dll'],
   );
 
@@ -31,11 +33,26 @@ test('builds a portable archive with the executable, resources and loader DLL', 
     outputDir,
     version: '1.2.3',
   });
-  assert.equal(path.basename(archivePath), 'Cockpit.Tools_1.2.3_x64-portable.zip');
+  assert.equal(path.basename(archivePath), 'AI.Account.Manager_1.2.3_x64-portable.zip');
   const archive = fs.readFileSync(archivePath).toString('latin1');
-  assert.match(archive, /Cockpit\.Tools_1\.2\.3_x64-portable\/cockpit_tools\.exe/);
-  assert.match(archive, /Cockpit\.Tools_1\.2\.3_x64-portable\/cockpit-cli-bundled\.exe/);
-  assert.match(archive, /Cockpit\.Tools_1\.2\.3_x64-portable\/resources\/sidecar\.exe/);
-  assert.match(archive, /Cockpit\.Tools_1\.2\.3_x64-portable\/README\.txt/);
+  assert.match(archive, /AI\.Account\.Manager_1\.2\.3_x64-portable\/cockpit_tools\.exe/);
+  assert.match(archive, /AI\.Account\.Manager_1\.2\.3_x64-portable\/cockpit-cli-bundled\.exe/);
+  assert.match(archive, /AI\.Account\.Manager_1\.2\.3_x64-portable\/resources\/sidecar\.exe/);
+  assert.match(archive, /AI\.Account\.Manager_1\.2\.3_x64-portable\/README\.txt/);
   assert.doesNotMatch(archive, /cockpit-cliproxy/);
+  for (const name of Object.values(resources)) {
+    assert.ok(archive.includes('AI.Account.Manager_1.2.3_x64-portable/' + name), name);
+  }
+});
+
+test('refuses missing or conflicting Tauri resources', t => {
+  const releaseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cockpit-missing-'));
+  t.after(() => fs.rmSync(releaseDir, { recursive: true, force: true }));
+  const executablePath = path.join(releaseDir, 'cockpit_tools.exe');
+  fs.writeFileSync(path.join(releaseDir, 'cockpit-cli.exe'), 'cli');
+  fs.writeFileSync(executablePath, 'exe');
+  const collect = resources => collectPortableFiles({ releaseDir, executablePath, resources });
+  assert.throws(() => collect({ ...resources, 'missing.cjs': 'scripts/missing.cjs' }), /Missing Tauri/);
+  assert.throws(() => collect({ 'tauri.conf.json': 'Cockpit_Tools.EXE' }), /Duplicate/);
+  assert.throws(() => collect({ 'tauri.conf.json': '../config.json' }), /Invalid/);
 });
