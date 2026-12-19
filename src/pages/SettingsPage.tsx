@@ -1,3 +1,4 @@
+import { hasPublishedRelease, UPDATER_ENABLED } from '../utils/distribution';
 import type { AntigravityAutoSwitchFamilyConfig } from '../components/AntigravityAutoSwitchFamilySettings';
 import { readAntigravityDesktopSettings, type AntigravityDesktopSettings } from '../components/antigravity/AntigravityDesktopSettings';
 import {
@@ -984,7 +985,7 @@ export function useSettingsPageController() {
   useEffect(() => {
     getVersion().then(ver => setAppVersion(`v${ver}`));
     // Load updater preferences before enabling their controls.
-    void loadUpdateSettings();
+    if (UPDATER_ENABLED) void loadUpdateSettings();
   }, []);
 
   useEffect(() => {
@@ -1728,7 +1729,7 @@ export function useSettingsPageController() {
 
   // Serialize updater preference saves so the two toggles cannot overwrite each other.
   useEffect(() => {
-    if (!autoInstallLoaded || !updateRemindersLoaded) {
+    if (!UPDATER_ENABLED || !autoInstallLoaded || !updateRemindersLoaded) {
       return;
     }
 
@@ -3381,7 +3382,7 @@ export function useSettingsPageController() {
 
   const handleDownloadReleaseVersion = async (version: string) => {
     const targetVersion = String(version || '').trim();
-    if (!targetVersion) {
+    if (!hasPublishedRelease(targetVersion)) {
       return;
     }
 

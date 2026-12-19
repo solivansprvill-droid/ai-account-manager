@@ -4,6 +4,8 @@ import type { TopRightAd } from '../types/topRightAd';
 const TOP_PROMO_DEFAULT_EXCLUDED_PAGES: readonly Page[] = ['api-relay', 'settings'];
 
 const TOP_PROMO_PAGE_PLATFORM_TARGETS: Partial<Record<Page, readonly string[]>> = {
+  'gemini-desktop': ['gemini-desktop'],
+  workbuddy_ai: ['workbuddy-ai'],
   overview: ['antigravity', 'antigravity-ide'],
   'antigravity-usage': ['antigravity', 'antigravity-ide'],
   instances: ['antigravity', 'antigravity-ide'],
@@ -47,7 +49,7 @@ function normalizePromoTargets(values?: string[] | null): string[] {
 }
 
 function promoTargetsMatch(configuredTargets: string[], activeTargets: Set<string>): boolean {
-  return configuredTargets.some((target) => target === '*' || activeTargets.has(target));
+  return activeTargets.size > 0 && configuredTargets.some((target) => target === '*' || activeTargets.has(target));
 }
 
 function resolveTopPromoDisplayMode(ad: TopRightAd): string {

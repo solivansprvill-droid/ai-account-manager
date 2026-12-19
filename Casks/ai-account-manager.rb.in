@@ -1,0 +1,11 @@
+cask "ai-account-manager" do
+  version "@VERSION@"
+  sha256 "@SHA256@"
+
+  url "https://github.com/solivansprvill-droid/ai-account-manager/releases/download/v#{version}/AI.Account.Manager_#{version}_universal.dmg"
+  name "AI 账号管理器"
+  desc "Account manager for AI IDEs"
+  homepage "https://ai-account-manager.malehaamshf.workers.dev"
+
+  app "AI 账号管理器.app"
+end

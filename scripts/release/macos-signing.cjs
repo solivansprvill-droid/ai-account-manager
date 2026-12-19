@@ -125,16 +125,18 @@ function finalize(bundleDir, env = process.env, run = command, mounts = createDm
     throw new Error('Signing setup is required before finalizing macOS assets');
   }
   const app = exactlyOne(path.join(bundleDir, 'macos'), '.app');
-  const archive = exactlyOne(path.join(bundleDir, 'macos'), '.app.tar.gz');
   const dmg = exactlyOne(path.join(bundleDir, 'dmg'), '.dmg');
   verifyApp(app, env.APPLE_TEAM_ID, run);
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'cockpit-signed-assets-'));
   mounts.installExitHandlers();
   try {
-    const extracted = path.join(work, 'updater');
-    fs.mkdirSync(extracted);
-    run('tar', ['-xzf', archive, '-C', extracted]);
-    verifyApp(exactlyOne(extracted, '.app'), env.APPLE_TEAM_ID, run);
+    if (env.RELEASE_UPDATER !== 'false') {
+      const archive = exactlyOne(path.join(bundleDir, 'macos'), '.app.tar.gz');
+      const extracted = path.join(work, 'updater');
+      fs.mkdirSync(extracted);
+      run('tar', ['-xzf', archive, '-C', extracted]);
+      verifyApp(exactlyOne(extracted, '.app'), env.APPLE_TEAM_ID, run);
+    }
     notarizeDmg(dmg, env, run);
     const mounted = path.join(work, 'mounted');
     fs.mkdirSync(mounted);
@@ -142,7 +144,7 @@ function finalize(bundleDir, env = process.env, run = command, mounts = createDm
     try {
       verifyApp(exactlyOne(mounted, '.app'), env.APPLE_TEAM_ID, run);
     } finally { mounts.detach(record); }
-    console.log('App, updater archive and final DMG passed Developer ID / Gatekeeper checks.');
+    console.log('All required macOS assets passed Developer ID / Gatekeeper checks.');
   } finally {
     mounts.cleanup();
     fs.rmSync(work, { recursive: true, force: true });

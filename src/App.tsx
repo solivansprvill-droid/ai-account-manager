@@ -1,3 +1,5 @@
+import { openUrl } from '@tauri-apps/plugin-opener';
+import { RELEASES_URL, scheduleUpdateChecks, UPDATER_ENABLED } from './utils/distribution';
 import { CLI_PATH_LABELS, isCliPathApp, readCliLaunchPath, saveCliLaunchPath, type CliPathApp } from './utils/cliLaunchPath';
 import { AcpRuntimeHelp, checkAcpRuntime } from './components/codex/AcpRuntimeHelp';
 import { APP_PATH_LABELS, INSTANCE_START_COMMANDS, LAUNCH_ONLY_COMMANDS, isLaunchPathApp, readMissingLaunchPathApp, type LaunchPathApp } from './utils/appLaunchPath';
@@ -422,8 +424,6 @@ function getTraeAppPath(config: GeneralConfig, app: TraePlatformApp): string {
   }
 }
 
-const TOP_RIGHT_AD_REFRESH_INTERVAL_MS = 10 * 60 * 1000;
-const REMOTE_CONFIG_FALLBACK_REFRESH_INTERVAL_MS = 60 * 60 * 1000;
 const EXTERNAL_IMPORT_DEDUPE_WINDOW_MS = 30 * 1000;
 
 type WakeupHistoryRecord = {
@@ -881,7 +881,7 @@ function MainApp() {
   const sponsorModuleInitialized = useSponsorStore((state) => state.initialized);
   const fetchRemoteConfigState = useRemoteConfigStore((state) => state.fetchState);
   const sponsorEntryVisible = Boolean(sponsorModuleState.sponsorModule);
-  const [topRightAdVisible, setTopRightAdVisible] = useState(true);
+  const [topRightAdVisible, setTopRightAdVisible] = useState(false);
   const topRightAdVisibleRef = useRef<boolean | null>(null);
   const visibleTopCenterPromoAds = useMemo(
     () => topRightAdState.ads.filter((ad) => isTopPromoAdVisibleOnPage(ad, page)),
@@ -922,7 +922,7 @@ function MainApp() {
         actions: [
           {
             id: 'check-update',
-            label: t('common.shared.externalImport.checkUpdate', '检查更新'),
+            label: UPDATER_ENABLED ? t('common.shared.externalImport.checkUpdate', '检查更新') : 'GitHub Releases',
             variant: 'primary',
             onClick: () => {
               window.dispatchEvent(
@@ -1191,8 +1191,6 @@ function MainApp() {
           return;
         }
         console.error('Failed to load top-right ad visibility config:', error);
-        topRightAdVisibleRef.current = true;
-        setTopRightAdVisible(true);
       }
     };
 
@@ -1209,47 +1207,8 @@ function MainApp() {
   }, [fetchSponsorModuleState]);
 
   useEffect(() => {
-    let disposed = false;
-    let timer: number | null = null;
-
-    const scheduleNextRefresh = (delayMs: number) => {
-      if (disposed) return;
-      const normalizedDelay = Number.isFinite(delayMs) && delayMs >= 60_000
-        ? delayMs
-        : REMOTE_CONFIG_FALLBACK_REFRESH_INTERVAL_MS;
-      timer = window.setTimeout(() => {
-        void refresh(false);
-      }, normalizedDelay);
-    };
-
-    const refresh = async (force: boolean) => {
-      if (timer !== null) {
-        window.clearTimeout(timer);
-        timer = null;
-      }
-      const state = await fetchRemoteConfigState(force);
-      scheduleNextRefresh(state.refreshIntervalMs);
-    };
-
-    void refresh(true);
-
-    return () => {
-      disposed = true;
-      if (timer !== null) {
-        window.clearTimeout(timer);
-      }
-    };
+    void fetchRemoteConfigState(false);
   }, [fetchRemoteConfigState]);
-
-  useEffect(() => {
-    const intervalId = window.setInterval(() => {
-      void fetchTopRightAdState();
-      void fetchSponsorModuleState();
-    }, TOP_RIGHT_AD_REFRESH_INTERVAL_MS);
-    return () => {
-      window.clearInterval(intervalId);
-    };
-  }, [fetchSponsorModuleState, fetchTopRightAdState]);
 
   useEffect(() => {
     const handleLanguageChanged = () => {
@@ -1391,7 +1350,7 @@ function MainApp() {
     return {
       current_version: currentVersion,
       latest_version: update.version,
-      download_url: resolveUpdaterDownloadUrl(update.version, update.rawJson),
+      download_url: resolveUpdaterDownloadUrl(update.version),
       release_notes: releaseNotes, release_notes_zh: releaseNotesZh,
     };
   }, []);
@@ -1440,6 +1399,7 @@ function MainApp() {
   }, []);
 
   useEffect(() => {
+    if (!UPDATER_ENABLED) return;
     let cancelled = false;
 
     invoke<UpdateRuntimeInfo>('get_update_runtime_info')
@@ -1468,6 +1428,7 @@ function MainApp() {
   }, [writeUpdateLog]);
 
   useEffect(() => {
+    if (!UPDATER_ENABLED) return;
     let cancelled = false;
     const preferenceRevision = updatePromptPolicyRef.current.revision;
     invoke<{
@@ -1516,6 +1477,7 @@ function MainApp() {
   }, [updateRuntimeInfo]);
 
   const runUpdaterCheck = useCallback(async () => {
+    if (!UPDATER_ENABLED) return null;
     const { check } = await import('@tauri-apps/plugin-updater');
     const target = getUpdaterCheckTarget();
     return target ? check({ target }) : check();
@@ -2286,9 +2248,6 @@ function MainApp() {
       return;
     }
 
-    const UPDATE_POLL_INTERVAL_MS = 60 * 60 * 1000;
-    let intervalId: number | undefined;
-
     const checkUpdates = async (trigger: 'startup' | 'hourly') => {
       if (updateCheckInFlightRef.current
         || updateDownloadOwnerRef.current !== 'none'
@@ -2578,15 +2537,7 @@ function MainApp() {
       }
     };
 
-    void checkUpdates('startup');
-    intervalId = window.setInterval(() => {
-      void checkUpdates('hourly');
-    }, UPDATE_POLL_INTERVAL_MS);
-    return () => {
-      if (intervalId !== undefined) {
-        window.clearInterval(intervalId);
-      }
-    };
+    return scheduleUpdateChecks(UPDATER_ENABLED, checkUpdates);
   }, [
     applyUpdateReminderPreference,
     closeUpdaterHandle,
@@ -2870,6 +2821,10 @@ function MainApp() {
       const detail = (event as CustomEvent<{ source?: UpdateCheckSource }>).detail;
       // Automatic checks use the background flow and its local-preference gate.
       if (detail?.source !== 'manual') return;
+      if (!UPDATER_ENABLED) {
+        void openUrl(RELEASES_URL).catch(() => window.open(RELEASES_URL, '_blank', 'noopener,noreferrer'));
+        return;
+      }
       void runModalUpdateCheck('manual');
     };
     window.addEventListener('update-check-requested', handleUpdateRequest as EventListener);

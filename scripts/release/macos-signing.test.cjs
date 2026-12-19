@@ -108,3 +108,29 @@ test('finalization rejects a bad updater app before notarizing or uploading the 
   assert.equal(submitted, false);
   assert.equal(cleaned, true);
 });
+
+test('manual DMG still requires notarization and checks the mounted app without an updater archive', t => {
+  const directory = temp(t);
+  fs.mkdirSync(path.join(directory, 'macos/test.app'), { recursive: true });
+  fs.mkdirSync(path.join(directory, 'dmg'));
+  fs.writeFileSync(path.join(directory, 'dmg/test.dmg'), 'dmg');
+  let submitted = false;
+  let verified = 0;
+  finalize(directory, { ...env, RELEASE_UPDATER: 'false' }, (exe, args) => {
+    assert.notEqual(exe, 'tar');
+    if (exe === 'codesign' && args[0] === '--display') {
+      verified++;
+      return validInfo;
+    }
+    if (args.includes('submit')) {
+      submitted = true;
+      return JSON.stringify({ status: 'Accepted', id: 'test' });
+    }
+    return '';
+  }, {
+    installExitHandlers() {}, cleanup() {}, detach() {},
+    attach(mounted) { fs.mkdirSync(path.join(mounted, 'test.app')); },
+  });
+  assert.equal(submitted, true);
+  assert.equal(verified, 2);
+});
