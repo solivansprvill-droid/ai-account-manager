@@ -10,6 +10,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [1.6.4] - 2026-12-20
+
+### Fixed
+
+- Restore version-specific download links for this distribution in release history.
+- Refresh Antigravity accounts after rapid additions, tag changes, reordering, selection or removal. An older list request no longer restores a deleted record.
+
+### Release and validation
+
+- Improve Windows tests for portable Git Bash, CRLF and frontend rendering. Add a website link checker and a separate Windows Sandbox validation kit.
+- Add optional Windows code signing. This is a manual-update release with no code-signing certificate configured.
+
 ## [1.6.3] - 2026-12-19
 
 ### Fixed
