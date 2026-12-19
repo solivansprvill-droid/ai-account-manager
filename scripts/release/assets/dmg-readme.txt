@@ -1,10 +1,10 @@
-Cockpit Tools 安装与常见问题
+AI 账号管理器 安装与常见问题
 ================================================================
 
 一、安装
 ----------------------------------------------------------------
-1. 把 Cockpit Tools 拖到窗口右侧的“Applications（应用程序）”文件夹。
-2. 在“启动台”或“应用程序”文件夹中打开 Cockpit Tools。
+1. 把 AI 账号管理器 拖到窗口右侧的“Applications（应用程序）”文件夹。
+2. 在“启动台”或“应用程序”文件夹中打开 AI 账号管理器。
 3. 首次打开可能显示“从互联网下载，是否打开”的正常确认。
 
 二、签名与安全提示
@@ -20,16 +20,16 @@ Cockpit Tools 安装与常见问题
 不要直接把安全警告视为误报。正常安装无需关闭 Gatekeeper 或
 删除 com.apple.quarantine 隔离属性。
 
-官方发布页：https://github.com/jlcodes99/cockpit-tools/releases
+官方发布页：https://github.com/solivansprvill-droid/ai-account-manager/releases
 
 
-Cockpit Tools - install and troubleshooting
+AI 账号管理器 - install and troubleshooting
 ================================================================
 
 1. Install
 ----------------------------------------------------------------
-1. Drag Cockpit Tools into the Applications folder on the right.
-2. Open Cockpit Tools from Launchpad or the Applications folder.
+1. Drag AI 账号管理器 into the Applications folder on the right.
+2. Open AI 账号管理器 from Launchpad or the Applications folder.
 3. A normal first-launch confirmation about an Internet download may appear.
 
 2. Signatures and security warnings
@@ -46,4 +46,4 @@ If macOS reports damage or an unverified developer:
 Do not assume security warnings are false alarms. Normal installation does
 not require disabling Gatekeeper or removing com.apple.quarantine.
 
-Official releases: https://github.com/jlcodes99/cockpit-tools/releases
+Official releases: https://github.com/solivansprvill-droid/ai-account-manager/releases
