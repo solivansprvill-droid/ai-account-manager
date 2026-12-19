@@ -1,3 +1,4 @@
+import { hasPublishedRelease, PRODUCT_NAME, RELEASES_URL, UPDATER_ENABLED } from '../utils/distribution';
 import { openProxyManagement } from '../utils/proxyManagementNavigation';
 import { SingleSelectFilterDropdown } from '../components/SingleSelectFilterDropdown';
 import { useEffect, useState } from 'react';
@@ -391,12 +392,12 @@ export function SettingsPageView(props: SettingsPageViewProps) {
                 <Rocket size={40} />
               </div>
               <div className="app-info">
-                <h2>{t('settings.about.appName')}</h2>
+                <h2>{PRODUCT_NAME}</h2>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                   <div className="version-tag">{appVersion}</div>
                   <button 
                     className="btn btn-sm btn-ghost"
-                    onClick={handleCheckUpdate}
+                    onClick={UPDATER_ENABLED ? handleCheckUpdate : () => openLink(RELEASES_URL)}
                     disabled={updateChecking}
                     style={{ 
                       fontSize: '12px', 
@@ -406,10 +407,14 @@ export function SettingsPageView(props: SettingsPageViewProps) {
                       gap: '4px'
                     }}
                   >
-                    <>
-                      <RefreshCw size={14} className={updateChecking ? 'spin' : undefined} />
-                      {updateChecking ? t('settings.about.checking') : t('settings.about.checkUpdate')}
-                    </>
+                    {UPDATER_ENABLED ? (
+                      <>
+                        <RefreshCw size={14} className={updateChecking ? 'spin' : undefined} />
+                        {updateChecking ? t('settings.about.checking') : t('settings.about.checkUpdate')}
+                      </>
+                    ) : (
+                      <><Download size={14} /> GitHub Releases</>
+                    )}
                   </button>
                   <button
                     className="btn btn-sm btn-ghost"
@@ -444,10 +449,10 @@ export function SettingsPageView(props: SettingsPageViewProps) {
             <SettingsDesktopCliSection />
 
             <div className="credits-list">
-              <button className="credit-item" onClick={() => openLink('https://pay.ldxp.cn/shop/86CA7TA7')}>
+              <button className="credit-item" onClick={() => openLink('https://wzyp.cn/shop/86CA7TA7')}>
                 <div className="credit-icon"><User size={24} /></div>
                 <h3>人工智能小铺</h3>
-                <p>pay.ldxp.cn/shop/86CA7TA7</p>
+                <p>wzyp.cn/shop/86CA7TA7</p>
               </button>
               <button className="credit-item" onClick={() => openLink('https://www.16688.com.cn/shop/X8888')}>
                 <div className="credit-icon"><Heart size={24} /></div>
@@ -662,21 +667,26 @@ export function SettingsPageView(props: SettingsPageViewProps) {
                     className="settings-release-history-item"
                   >
                     <div className="settings-release-history-item-head">
-                      <span className="settings-release-history-version">v{item.version}</span>
+                      <span className="settings-release-history-version">
+                        v{item.version}
+                        {!hasPublishedRelease(item.version) && item.version !== appVersion && ' · Cockpit Tools'}
+                      </span>
                       <div className="settings-release-history-item-meta">
                         {item.date ? (
                           <span className="settings-release-history-date">{item.date}</span>
                         ) : null}
-                        <button
-                          className="settings-release-history-download-btn"
-                          onClick={() => {
-                            void handleDownloadReleaseVersion(item.version);
-                          }}
-                          type="button"
-                        >
-                          <Download size={12} />
-                          {t('settings.about.downloadThisVersion', '下载此版本')}
-                        </button>
+                        {hasPublishedRelease(item.version) && (
+                          <button
+                            className="settings-release-history-download-btn"
+                            onClick={() => {
+                              void handleDownloadReleaseVersion(item.version);
+                            }}
+                            type="button"
+                          >
+                            <Download size={12} />
+                            {t('settings.about.downloadThisVersion', '下载此版本')}
+                          </button>
+                        )}
                       </div>
                     </div>
                     <div className="settings-release-history-sections">

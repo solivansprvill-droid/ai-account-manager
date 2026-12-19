@@ -1,3 +1,4 @@
+import { UPDATER_ENABLED } from '../utils/distribution';
 import { WORKBUDDY_REFRESH_MAX_MINUTES } from '../utils/currentAccountRefresh';
 import { AccountAppearanceSetting } from './settings/AccountAppearanceSetting';
 import { AntigravityAutoSwitchFamilySettings } from '../components/AntigravityAutoSwitchFamilySettings';
@@ -711,49 +712,51 @@ export function SettingsGeneralPanel(props: SettingsPageViewProps) {
                 </div>
               </div>
 
-              <div className="settings-row">
-                <div className="row-label">
-                  <div className="row-title">{t('settings.general.autoUpdate')}</div>
-                  <div className="row-desc">{t('settings.general.autoUpdateDesc')}</div>
+              {UPDATER_ENABLED && <>
+                <div className="settings-row">
+                  <div className="row-label">
+                    <div className="row-title">{t('settings.general.autoUpdate')}</div>
+                    <div className="row-desc">{t('settings.general.autoUpdateDesc')}</div>
+                  </div>
+                  <div className="row-control">
+                    <SettingsDropdown
+                      value={autoInstall ? 'true' : 'false'}
+                      disabled={!autoInstallLoaded}
+                      options={[
+                        { value: 'false', label: t('settings.general.autoUpdateOff') },
+                        { value: 'true', label: t('settings.general.autoUpdateOn') },
+                      ]}
+                      onChange={(nextValue) => {
+                        autoInstallTouchedRef.current = true;
+                        setAutoInstall(nextValue === 'true');
+                      }}
+                      ariaLabel={t('settings.general.autoUpdate')}
+                    />
+                  </div>
                 </div>
-                <div className="row-control">
-                  <SettingsDropdown
-                    value={autoInstall ? 'true' : 'false'}
-                    disabled={!autoInstallLoaded}
-                    options={[
-                      { value: 'false', label: t('settings.general.autoUpdateOff') },
-                      { value: 'true', label: t('settings.general.autoUpdateOn') },
-                    ]}
-                    onChange={(nextValue) => {
-                      autoInstallTouchedRef.current = true;
-                      setAutoInstall(nextValue === 'true');
-                    }}
-                    ariaLabel={t('settings.general.autoUpdate')}
-                  />
-                </div>
-              </div>
 
-              <div className="settings-row">
-                <div className="row-label">
-                  <div className="row-title">{t('settings.general.updateReminder')}</div>
-                  <div className="row-desc">{t('settings.general.updateReminderDesc')}</div>
+                <div className="settings-row">
+                  <div className="row-label">
+                    <div className="row-title">{t('settings.general.updateReminder')}</div>
+                    <div className="row-desc">{t('settings.general.updateReminderDesc')}</div>
+                  </div>
+                  <div className="row-control">
+                    <SettingsDropdown
+                      value={updateRemindersEnabled ? 'true' : 'false'}
+                      disabled={!updateRemindersLoaded}
+                      options={[
+                        { value: 'true', label: t('settings.general.updateReminderOn') },
+                        { value: 'false', label: t('settings.general.updateReminderOff') },
+                      ]}
+                      onChange={(nextValue) => {
+                        updateRemindersTouchedRef.current = true;
+                        setUpdateRemindersEnabled(nextValue === 'true');
+                      }}
+                      ariaLabel={t('settings.general.updateReminder')}
+                    />
+                  </div>
                 </div>
-                <div className="row-control">
-                  <SettingsDropdown
-                    value={updateRemindersEnabled ? 'true' : 'false'}
-                    disabled={!updateRemindersLoaded}
-                    options={[
-                      { value: 'true', label: t('settings.general.updateReminderOn') },
-                      { value: 'false', label: t('settings.general.updateReminderOff') },
-                    ]}
-                    onChange={(nextValue) => {
-                      updateRemindersTouchedRef.current = true;
-                      setUpdateRemindersEnabled(nextValue === 'true');
-                    }}
-                    ariaLabel={t('settings.general.updateReminder')}
-                  />
-                </div>
-              </div>
+              </>}
 
               <div className="settings-row">
                 <div className="row-label">
