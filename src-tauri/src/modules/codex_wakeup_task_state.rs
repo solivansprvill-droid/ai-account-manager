@@ -54,7 +54,7 @@ pub(super) fn preserve_run_metadata(next: &mut CodexWakeupState, current: &Codex
     }
 }
 
-fn claim_in_state(
+pub(super) fn claim_in_state(
     state: &mut CodexWakeupState,
     task_id: &str,
     due_at: Option<i64>,
@@ -108,6 +108,7 @@ pub(in crate::modules) fn save_quota_reset_plans(
         if task.enabled
             && task.schedule == previous.schedule
             && task.account_ids == previous.account_ids
+            && task.session_ids == previous.session_ids
             && task.use_api_service_pool == previous.use_api_service_pool
             && task.last_run_at == previous.last_run_at
             && task.quota_reset_plan == previous.quota_reset_plan
@@ -125,18 +126,26 @@ pub fn claim_task_run(
     task_id: &str,
     due_at: Option<i64>,
     require_enabled: bool,
-) -> Result<Option<CodexWakeupTask>, String> {
+) -> Result<Option<(CodexWakeupTask, HashMap<String, i64>)>, String> {
     let _lock = TASKS_LOCK.lock().map_err(|_| "获取 Codex 唤醒任务锁失败")?;
     let _file_lock = lock_task_state()?;
     let mut state = read_state_file()?;
+    let mut blocked = HashMap::new();
+    // A scheduled batch may have been converted to staggered mode since the
+    // scheduler snapshot. Never let it bypass the single-item claim path.
+    if require_enabled && state.tasks.iter().any(|t| t.id == task_id && is_staggered_quota_reset(t)) {
+        return Ok(None);
+    }
     if let Some(expected_due) = due_at {
-        let still_due = state
+        let (still_due, excluded) = state
             .tasks
             .iter()
             .find(|task| task.id == task_id)
-            .and_then(|task| {
-                crate::modules::codex_wakeup_scheduler::current_due_at(task, chrono::Local::now())
-            });
+            .map(|task| {
+                crate::modules::codex_wakeup_scheduler::due_with_quota_blocks(task, chrono::Local::now())
+            })
+            .unwrap_or_default();
+        blocked = excluded;
         if still_due != Some(expected_due) {
             return Ok(None);
         }
@@ -145,13 +154,57 @@ pub fn claim_task_run(
         return Ok(None);
     };
     run_store()?.save_run(&task)?;
-    Ok(Some(task))
+    Ok(Some((task, blocked)))
 }
 
 fn dispatch_settings(task: &CodexWakeupTask) -> serde_json::Value {
-    serde_json::json!({"account_ids":task.account_ids,"use_api_service_pool":task.use_api_service_pool,"prompt":task.prompt,"model":task.model,
+    serde_json::json!({"account_ids":task.account_ids,"use_api_service_pool":task.use_api_service_pool,"session_ids":task.session_ids,"prompt":task.prompt,"model":task.model,
         "model_display_name":task.model_display_name,"model_reasoning_effort":task.model_reasoning_effort,
         "schedule":task.schedule,"execution_mode":task.execution_mode,"timeout":task.confirm_timeout_minutes})
+}
+
+pub(super) fn session_dispatch_current(expected: &CodexWakeupTask, automatic: bool) -> Result<bool, String> {
+    let _lock = TASKS_LOCK.lock().map_err(|_| "CODEX_WAKEUP_LOCK")?;
+    let _file_lock = lock_task_state()?;
+    let state = read_state_file()?;
+    Ok(session_dispatch_matches(&state, expected, automatic))
+}
+
+fn session_dispatch_matches(state: &CodexWakeupState, expected: &CodexWakeupTask, automatic: bool) -> bool {
+    state.tasks.iter().any(|task| {
+        task.id == expected.id && task.last_run_at == expected.last_run_at
+            && task.last_status.as_deref() == Some("running")
+            && (!automatic || (state.enabled && task.enabled))
+            && dispatch_settings(task) == dispatch_settings(expected)
+    })
+}
+
+#[test]
+fn session_permit_is_bound_to_the_claim_and_exact_selection_after_confirmation() {
+    let mut state = CodexWakeupState { enabled: true, ..Default::default() };
+    let expected: CodexWakeupTask = serde_json::from_value(serde_json::json!({
+        "id":"job", "name":"test", "enabled":true, "accountIds":["one"],
+        "sessionIds":[uuid::Uuid::new_v4()], "prompt":"continue", "model":"fixture",
+        "schedule":{"kind":"quota_reset"}, "createdAt":1, "updatedAt":2, "lastRunAt":3,
+        "lastStatus":"pending_confirmation", "executionMode":"confirm"
+    })).unwrap();
+    state.tasks.push(expected.clone());
+    assert!(!session_dispatch_matches(&state, &expected, true));
+    authorize_in_state(&mut state, &expected, true).unwrap();
+    assert!(session_dispatch_matches(&state, &expected, true));
+    let approved = state.clone();
+    state.tasks[0].session_ids = Some(vec![uuid::Uuid::new_v4()]);
+    assert!(!session_dispatch_matches(&state, &expected, true));
+    state = approved.clone();
+    state.tasks[0].account_ids = vec!["other".into()];
+    assert!(!session_dispatch_matches(&state, &expected, true));
+    state = approved.clone();
+    state.tasks[0].last_run_at = Some(4);
+    assert!(!session_dispatch_matches(&state, &expected, true));
+    state = approved;
+    state.enabled = false;
+    assert!(!session_dispatch_matches(&state, &expected, true));
+    assert!(session_dispatch_matches(&state, &expected, false));
 }
 
 /// Revalidate the exact claimed configuration after approval, before model I/O.

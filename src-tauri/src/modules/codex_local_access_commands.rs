@@ -6,7 +6,6 @@ fn new_local_access_collection() -> Result<CodexLocalAccessCollection, String> {
         antigravity_account_models: HashMap::new(),
         workbuddy_account_models: HashMap::new(),
 
-
         enabled: false,
         port: allocate_initial_local_port(CODEX_LOCAL_ACCESS_LOCALHOST_BIND_HOST)?,
         api_key: generate_local_api_key(),
@@ -53,6 +52,7 @@ fn new_local_access_collection() -> Result<CodexLocalAccessCollection, String> {
         session_affinity_ttl_ms: DEFAULT_SESSION_AFFINITY_TTL_MS,
         session_affinity_default_enabled_migrated: true,
         responses_websockets_enabled: false,
+        chat_client_tool_search: false,
         switch_notice_mode: Default::default(),
         max_retry_credentials: 0,
         max_retry_interval_ms: DEFAULT_MAX_RETRY_INTERVAL_MS,
@@ -401,7 +401,9 @@ pub async fn update_local_access_account_model_rules(
         return Err("本地接入集合尚未创建".to_string());
     };
 
-    collection.account_model_rules = normalize_account_model_rules(rules, &collection.account_ids);
+    let rules = normalize_account_model_rules(rules, &collection.account_ids);
+    let refresh_catalogs = collection.enabled && collection.account_model_rules != rules;
+    collection.account_model_rules = rules;
     collection.updated_at = now_ms();
     save_collection_to_disk(&collection)?;
 
@@ -411,6 +413,9 @@ pub async fn update_local_access_account_model_rules(
     }
 
     ensure_gateway_matches_runtime().await?;
+    if refresh_catalogs {
+        schedule_account_rule_catalog_refresh();
+    }
     snapshot_state().await
 }
 
@@ -462,7 +467,6 @@ pub async fn update_local_access_account_speed(
         let mut runtime = gateway_runtime().lock().await;
         if let Some(collection) = &mut runtime.collection {
             collection.account_speeds = published.account_speeds;
-            prune_account_speeds(collection);
             collection.updated_at = collection.updated_at.max(published.updated_at);
         }
     }
@@ -480,19 +484,20 @@ pub async fn update_local_access_account_concurrency_limit(
     ensure_runtime_loaded_without_start().await?;
     let _update = image_configuration_update_lock().lock().await;
     {
-        let mut runtime = gateway_runtime().lock().await;
+        let runtime = gateway_runtime().lock().await;
         let collection = runtime.collection.as_ref().ok_or("本地接入集合尚未创建")?;
         if !collection.account_ids.contains(&account_id) {
             return Err("CODEX_LOCAL_ACCESS_CONCURRENCY_LIMIT_ACCOUNT_UNAVAILABLE".into());
         }
-        let published = persist_account_concurrency_limit(
-            &local_access_file_path()?,
-            &account_id,
-            max_concurrency,
-        )?;
+    }
+    let published = tokio::task::spawn_blocking(move || {
+        persist_account_concurrency_limit(&local_access_file_path()?, &account_id, max_concurrency)
+    }).await.map_err(|error| error.to_string())??;
+    {
+        let mut runtime = gateway_runtime().lock().await;
         if let Some(collection) = &mut runtime.collection {
             collection.account_concurrency_limits = published.account_concurrency_limits;
-            prune_account_concurrency_limits(collection);
+            normalize_account_concurrency_limits(collection);
             collection.updated_at = collection.updated_at.max(published.updated_at);
         }
     }
@@ -624,6 +629,7 @@ pub async fn update_local_access_routing_options(
     max_concurrent_image_requests: u16,
     max_account_concurrency: u16,
     account_concurrency_wait_ms: u64,
+    chat_client_tool_search: Option<bool>,
     session_identity_mapping_enabled: Option<bool>,
     switch_notice_mode: Option<crate::models::codex_local_access::SwitchNoticeMode>,
 ) -> Result<CodexLocalAccessState, String> {
@@ -638,6 +644,10 @@ pub async fn update_local_access_routing_options(
         return Err("本地接入集合尚未创建".to_string());
     };
 
+    let search_changed = chat_client_tool_search.is_some_and(|enabled| enabled != collection.chat_client_tool_search);
+    if let Some(enabled) = chat_client_tool_search {
+        collection.chat_client_tool_search = enabled;
+    }
     let responses_websockets_changed =
         collection.responses_websockets_enabled != responses_websockets_enabled;
     if let Some(mode) = switch_notice_mode {
@@ -674,6 +684,9 @@ pub async fn update_local_access_routing_options(
     }
 
     ensure_gateway_matches_runtime().await?;
+    if search_changed {
+        schedule_account_rule_catalog_refresh();
+    }
     if responses_websockets_changed {
         let collection = gateway_runtime().lock().await.collection.clone();
         if let Some(collection) = collection.as_ref().filter(|collection| collection.enabled) {
@@ -793,8 +806,6 @@ pub async fn update_local_access_upstream_proxy_config(
     ensure_gateway_matches_runtime().await?;
     snapshot_state().await
 }
-
-
 
 pub async fn update_local_access_debug_logs(
     debug_logs: bool,
@@ -2049,6 +2060,7 @@ pub async fn restore_local_access_gateway() {
         runtime.last_error = Some(err.clone());
         logger::log_codex_api_warn(&format!("[CodexLocalAccess] 初始化失败: {}", err));
     } else {
+        wsl::resume_pending();
         schedule_monthly_token_alert_check();
         crate::modules::t3code_provider_bindings::schedule_codex_proxy_sync();
     }

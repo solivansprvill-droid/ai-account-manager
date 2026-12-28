@@ -7,10 +7,13 @@ import { GitBranch, Info, Plus, RefreshCw, SlidersHorizontal, Trash2, X } from "
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { useEscClose } from "../../hooks/useEscClose";
+import { useEscCloseTopmost } from "../../hooks/useEscClose";
+import { useModalFocusTrap } from "../../hooks/useModalFocusTrap";
+import { CodexAccountPlanBadge } from "./CodexAccountPlanBadge";
 import { updateCodexApiKeyCredentials } from "../../services/codexService";
 import { listModelProviderModels } from "../../services/modelProviderUsageService";
 import type {
+  CodexAccount,
   CodexApiProviderMode,
   CodexExperimentalModelDefinition,
   CodexProviderWireApi,
@@ -18,6 +21,7 @@ import type {
 import {
   CODEX_PROVIDER_GATEWAY_INTERNAL_NAMESPACE,
   CodexInstanceApiRoute,
+  type CodexRoutingCatalog,
 } from "../../types/instance";
 export { buildCodexModelRoutingValue } from "../../utils/codexModelRoutingValue";
 import { SingleSelectDropdown } from "../SingleSelectDropdown";
@@ -400,28 +404,24 @@ export function createCodexModelSourceResolver(
   };
 }
 
-export function syncExperimentalModelsWithRouting(
-  currentModels: CodexExperimentalModelDefinition[],
+// Mixed routing is a view, not a destructive edit of the service catalog.
+// Keep the base outside the projection even when the two sources share a slug.
+export function projectRoutingCatalog(
+  base: CodexRoutingCatalog,
+  mixed: CodexRoutingCatalog | undefined,
   routes: CodexInstanceApiRoute[],
   accounts: CodexModelRoutingAccount[],
-  routingEnabled: boolean,
-): CodexExperimentalModelDefinition[] {
-  // 1. 如果未启用第三方路由，清理所有带前缀的第三方模型，只保留官方订阅模型
-  if (!routingEnabled) {
-    return currentModels.filter((model) => !model.model_id.includes("/"));
-  }
-
+  enabled: boolean,
+): CodexRoutingCatalog {
+  if (!enabled) return base;
+  const { models: currentModels, defaultModelId } = mixed ?? base;
   const providerAccounts = eligibleCodexModelRoutingAccounts(accounts);
-  const activeChannelFullModelMap = new Map<
-    string,
-    { model_id: string; display_name: string }
-  >();
+  const additions = new Map<string, CodexExperimentalModelDefinition>();
 
-  // 2. 收集当前所有已启用渠道勾选的模型
   for (const route of routes) {
     if (!route.enabled) continue;
-    const ns = route.namespace.trim().toLowerCase();
-    if (!ns) continue;
+    const namespace = route.namespace.trim();
+    if (!namespace) continue;
 
     const provider = providerAccounts.find(
       (a) => a.id === route.providerAccountId,
@@ -432,44 +432,23 @@ export function syncExperimentalModelsWithRouting(
     for (const upstream of selected) {
       const up = upstream.trim();
       if (!up) continue;
-      const fullId = `${route.namespace}/${up}`;
-      activeChannelFullModelMap.set(fullId.toLowerCase(), {
+      const fullId = `${namespace}/${up}`;
+      additions.set(fullId.toLowerCase(), {
         model_id: fullId,
-        display_name: `${route.namespace} / ${up}`,
+        display_name: `${namespace} / ${up}`,
       });
     }
   }
 
-  // 3. 过滤现有模型列表：
-  //    - 不带 "/" 的模型（官方订阅模型）无条件保留；
-  //    - 带 "/" 的第三方模型：只有在 activeChannelFullModelMap 中存在的才保留（其余历史残留、无效前缀一律清除）！
-  const preservedModels: CodexExperimentalModelDefinition[] = [];
-  const handledChannelIds = new Set<string>();
-
-  for (const model of currentModels) {
-    const norm = model.model_id.trim().toLowerCase();
-    if (!norm.includes("/")) {
-      // 官方订阅模型
-      preservedModels.push(model);
-    } else if (activeChannelFullModelMap.has(norm)) {
-      // 当前启用的第三方渠道模型，保留用户的配置（如上下文窗口、推理强度等）
-      preservedModels.push(model);
-      handledChannelIds.add(norm);
-    }
-    // 否则直接丢弃（清理历史残留的前缀模型）
-  }
-
-  // 4. 将新勾选但在当前列表中还不存在的渠道模型追加进来
-  for (const [key, item] of activeChannelFullModelMap.entries()) {
-    if (!handledChannelIds.has(key)) {
-      preservedModels.push({
-        model_id: item.model_id,
-        display_name: item.display_name,
-      });
-    }
-  }
-
-  return preservedModels;
+  const models = currentModels.filter((model) => {
+    const id = model.model_id.trim().toLowerCase();
+    return !id.includes("/") || additions.delete(id);
+  });
+  for (const model of additions.values()) models.push(model);
+  return {
+    models,
+    defaultModelId: models.some((model) => model.model_id === defaultModelId) ? defaultModelId : null,
+  };
 }
 
 export function toggleRouteModelInRoutes(
@@ -600,12 +579,13 @@ export function CodexModelRoutingEditor({
         const name = getAccountDisplayText?.(account) ||
           resolveCodexAccountDisplayName(account, t("common.apiKeyAccount"));
         const catalogCount = account.api_model_catalog?.length ?? 0;
+        const count = catalogCount > 0
+          ? t("codex.api.modelCatalog.count", { count: catalogCount })
+          : t("common.noData");
         return {
           value: account.id,
-          label:
-            catalogCount > 0
-              ? `${name} · ${catalogCount} 个模型`
-              : `${name} · 未获取列表`,
+          label: `${name} · ${count}`,
+          badge: <CodexAccountPlanBadge account={account as CodexAccount} />,
         };
       }),
     [getAccountDisplayText, providerAccounts, t],
@@ -1013,22 +993,27 @@ export function CodexModelRoutingEditor({
                           }`}
                           aria-disabled={disabled}
                           key={model}
-                          onClick={() => toggleModelSelection(route.id, model, models)}
-                          title={isSelected ? t("instances.form.modelRouting.deselectModel") : t("instances.form.modelRouting.selectModel")}
                         >
-                          <span className="codex-model-routing-card__pill-checkbox">
-                            {isSelected ? "✓" : ""}
-                          </span>
-                          {formatted}
+                          <button
+                            type="button"
+                            className="codex-model-routing-card__pill-toggle"
+                            disabled={disabled}
+                            aria-pressed={isSelected}
+                            onClick={() => toggleModelSelection(route.id, model, models)}
+                            title={`${isSelected ? t("instances.form.modelRouting.deselectModel") : t("instances.form.modelRouting.selectModel")} · ${formatted}`}
+                          >
+                            <span className="codex-model-routing-card__pill-checkbox" aria-hidden="true">
+                              {isSelected ? "✓" : ""}
+                            </span>
+                            <span className="codex-model-routing-card__pill-name">{formatted}</span>
+                          </button>
                           {isExtra && (
                             <button
                               type="button"
                               className="codex-model-routing-card__pill-remove"
                               disabled={disabled}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                removeManualModel(route.id, model);
-                              }}
+                              onClick={() => removeManualModel(route.id, model)}
+                              aria-label={`${t("common.delete")} · ${formatted}`}
                               title={t("common.delete", "删除")}
                             >
                               <X size={10} />
@@ -1150,7 +1135,9 @@ export function CodexModelRoutingModal({
     );
   }, [open, sourceRoutesKey]);
 
-  useEscClose(open, onClose);
+  const dialog = useRef<HTMLDivElement>(null);
+  useEscCloseTopmost(open, onClose, dialog);
+  useModalFocusTrap(dialog, open);
 
   const handleApply = useCallback(() => {
     if (currentStateRef.current.disabled || !currentStateRef.current.open) return;
@@ -1162,7 +1149,14 @@ export function CodexModelRoutingModal({
 
   return createPortal(
     <div className="modal-overlay codex-model-routing-overlay">
-      <div className="modal codex-model-routing-modal">
+      <div
+        ref={dialog}
+        className="modal codex-model-routing-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("instances.form.modelRouting.title")}
+        tabIndex={-1}
+      >
         <div className="modal-header">
           <div>
             <h2>{t("instances.form.modelRouting.title")}</h2>
@@ -1318,32 +1312,29 @@ export function CodexModelRoutingSummary({
                 resolveCodexAccountDisplayName(provider, t("common.apiKeyAccount")) : "";
               const modelsCount = collectRouteUpstreamModels(route, provider).length;
               return (
-                <div
+                <button
+                  type="button"
                   className="codex-model-routing-summary__row"
                   key={route.id}
-                  aria-disabled={disabled}
-                  onClick={() => {
-                    if (!disabled) setModalOpen(true);
-                  }}
+                  disabled={disabled}
+                  onClick={() => setModalOpen(true)}
                   title={t("common.edit")}
                 >
-                  <div className="codex-model-routing-summary__row-left">
-                    <code className="codex-model-routing-summary__namespace">
+                  <span className="codex-model-routing-summary__row-left">
+                    <code className="codex-model-routing-summary__namespace" title={route.namespace}>
                       {route.namespace ? `${route.namespace}/` : "—"}
                     </code>
-                    <span className="codex-model-routing-summary__account-name">
+                    <span className="codex-model-routing-summary__account-name" title={accountName}>
                       {accountName || t("instances.form.modelRouting.unnamedAccount")}
                     </span>
-                  </div>
-                  <div className="codex-model-routing-summary__row-right">
+                    {provider && <CodexAccountPlanBadge account={provider as CodexAccount} />}
+                  </span>
+                  <span className="codex-model-routing-summary__row-right">
                     <span className="codex-model-routing-summary__models-count">
-                      {t("codex.api.modelCatalog.count", {
-                        count: modelsCount,
-                        defaultValue: "{{count}} 个模型",
-                      })}
+                      {t("codex.api.modelCatalog.count", { count: modelsCount })}
                     </span>
-                  </div>
-                </div>
+                  </span>
+                </button>
               );
             })}
           </div>

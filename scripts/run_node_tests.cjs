@@ -44,7 +44,9 @@ if (files.length === 0) {
 
 console.log(`Running ${files.length} ${suite} test files.`);
 const runner = release ? [] : ["--import", "tsx"];
-const result = spawnSync(process.execPath, [...runner, "--test", "--test-concurrency=4", ...files], {
+// Avoid Windows' command-line length limit in checkouts nested under long paths.
+const testPaths = files.map(file => path.relative(process.cwd(), file));
+const result = spawnSync(process.execPath, [...runner, "--test", "--test-concurrency=4", ...testPaths], {
   stdio: "inherit",
 });
 

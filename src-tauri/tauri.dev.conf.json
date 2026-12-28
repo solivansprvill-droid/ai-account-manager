@@ -1,12 +1,12 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Cockpit Tools Dev",
+  "productName": "AI 账号管理器 Dev",
   "identifier": "com.jlcodes.cockpit-tools.dev",
   "app": {
     "windows": [
       {
         "label": "main",
-        "title": "Cockpit Tools Dev",
+        "title": "AI 账号管理器 Dev",
         "width": 1280,
         "height": 800,
         "minWidth": 900,
@@ -19,7 +19,7 @@
       },
       {
         "label": "floating-card",
-        "title": "Cockpit Tools Dev",
+        "title": "AI 账号管理器 Dev",
         "create": false,
         "width": 250,
         "height": 290,

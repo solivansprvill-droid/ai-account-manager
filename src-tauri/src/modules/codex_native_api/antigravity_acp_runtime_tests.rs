@@ -309,11 +309,21 @@ impl super::super::contract::Host for TransportHost {
 
     fn route<'a>(
         &'a self,
-        _: &'a super::super::contract::Caller,
-        _: super::super::contract::RouteRequest,
+        caller: &'a super::super::contract::Caller,
+        request: super::super::contract::RouteRequest,
     ) -> futures_util::future::BoxFuture<'a, Result<super::super::contract::Route, ServiceError>>
     {
-        Box::pin(async {
+        Box::pin(async move {
+            if let Some(base) = self.0.as_ref().filter(|_| request.model == "gpt-6.3-astra") {
+                let mut route = self.workbuddy_delegate_route(caller, "workbuddy/fixture-model", None, false, None, &[])
+                    .await?.unwrap().route;
+                route.account_id = "gpt-fixture".into();
+                route.owner_id = "gpt-owner".into();
+                route.model = request.model;
+                route.base_url = base.clone();
+                route.client = reqwest::Client::builder().no_proxy().build().unwrap();
+                return Ok(route);
+            }
             Err(error(
                 400,
                 "unexpected_route",
@@ -390,6 +400,7 @@ impl super::super::contract::Host for TransportHost {
                     transport_identity: None,
                     official_authorization_revision: None,
                     official_registration_id: None,
+                    client_tool_search: None,
                     official_fallback_registration_id: None,
                     official_fallback_authorization_revision: None,
                     authorization_scope_fingerprint: None,
@@ -500,6 +511,100 @@ async fn acp_startup_rpc_dedicated_account_keeps_the_actual_rejection() {
             reg.shutdown().await;
         }
     }
+}
+
+#[tokio::test]
+async fn antigravity_acp_keeps_the_process_across_codex_tool_deltas() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::{
+        connect_async,
+        tungstenite::{client::IntoClientRequest, Message},
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let mut gateway = super::super::server::start(
+        "127.0.0.1:0".parse().unwrap(),
+        Arc::new(TransportHost(None)),
+        root.path().join("identity.sqlite"),
+        super::super::server::Options::default(),
+    )
+    .await
+    .unwrap();
+    let mut request = format!("ws://{}/v1/responses", gateway.addr)
+        .into_client_request()
+        .unwrap();
+    request
+        .headers_mut()
+        .insert("authorization", "Bearer fixture-key".parse().unwrap());
+    request
+        .headers_mut()
+        .insert("thread-id", "tool-deltas".parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    let tools = json!([{"type":"function","name":"exec_command"}]);
+    let extra = json!({"type":"additional_tools","role":"developer","tools":[
+        {"type":"namespace","name":"clock","tools":[{"type":"function","name":"sleep"}]}
+    ]});
+    let mut previous = Value::Null;
+    let mut pids = Vec::new();
+    for turn in 0..5 {
+        let mut input = vec![];
+        if turn == 0 {
+            input.extend([
+                extra.clone(),
+                json!({"role":"user","content":"earlier model"}),
+                json!({"role":"assistant","content":"previous answer"}),
+            ]);
+        } else if turn == 3 {
+            input.push(json!({"type":"additional_tools","tools":[]}));
+        }
+        input.push(json!({"role":"user","content":format!("check permission mode {turn}")}));
+        let declared = if turn == 4 { json!([]) } else { tools.clone() };
+        let body = json!({"type":"response.create","model":"antigravity/fixture-model",
+            "input":input,"previous_response_id":previous,"tools":declared});
+        socket
+            .send(Message::Text(body.to_string().into()))
+            .await
+            .unwrap();
+        loop {
+            let frame = tokio::time::timeout(Duration::from_secs(10), socket.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let Message::Text(raw) = frame else { continue };
+            let event: Value = serde_json::from_str(&raw).unwrap();
+            assert!(
+                !matches!(event["type"].as_str(), Some("error" | "response.failed")),
+                "{event}"
+            );
+            if event["type"] == "response.completed" {
+                previous = event["response"]["id"].clone();
+                let result: Value = serde_json::from_str(
+                    event["response"]["output"][0]["content"][0]["text"]
+                        .as_str()
+                        .unwrap(),
+                )
+                .unwrap();
+                pids.push(result["pid"].as_u64().unwrap());
+                break;
+            }
+        }
+    }
+    socket.close(None).await.unwrap();
+    gateway.shutdown(Duration::from_secs(3)).await.unwrap();
+    assert_eq!(
+        pids[0], pids[1],
+        "Codex sent only the new input after switching models"
+    );
+    assert_eq!(pids[1], pids[2]);
+    assert_ne!(
+        pids[2], pids[3],
+        "explicitly dropping the extra tools must take effect"
+    );
+    assert_ne!(
+        pids[3], pids[4],
+        "an empty tool list must disable the remaining tools"
+    );
 }
 
 #[tokio::test]
@@ -749,6 +854,16 @@ supports_websockets = false
     assert!(messages.contains(&(json!("commentary"),json!("::browser-complete{title=\"Checked command result\"}"))),"{messages:?}");
     assert!(messages.contains(&(json!("final_answer"),json!("resumed from tool output"))),"{messages:?}");
     assert_eq!(plan_count,1,"{stdout}");
+    if model.starts_with("antigravity/") {
+        // Standalone exec defaults to multi_agent_v1. Exercise the desktop
+        // collaboration protocol on this test invocation only.
+        let result = tokio::time::timeout(
+            Duration::from_secs(35),
+            run_codex(&["-c", "features.multi_agent_v2=true", "collaboration loopback fixture"]).output(),
+        ).await.unwrap().unwrap();
+        let events = String::from_utf8_lossy(&result.stdout);
+        assert!(result.status.success() && events.contains("received task once"), "{events}");
+    }
     let address = gateway.addr;
     gateway.shutdown(Duration::from_secs(3)).await.unwrap();
     let mut restored = super::super::server::start(
@@ -1409,4 +1524,161 @@ fn antigravity_edge_stale_response_only_allows_a_standalone_question_with_declar
         body["input"] = json!([extra,boundary,user,extra]);
         assert!(!protocol::standalone_question(&body));
     }
+}
+
+#[tokio::test]
+async fn completed_gpt_socket_can_continue_on_the_native_antigravity_bridge() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::{accept_async, connect_async, tungstenite::{client::IntoClientRequest, Message}};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let upstream = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut ws = accept_async(stream).await.unwrap();
+        let frame = ws.next().await.unwrap().unwrap();
+        let body: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
+        assert_eq!(body["model"], "gpt-6.3-astra");
+        let response = json!({"type":"response.completed","response":{
+            "id":"resp_gpt_fixture","status":"completed","output":[
+                {"type":"message","role":"assistant","content":[{"type":"output_text","text":"previous answer"}]}
+            ]}});
+        ws.send(Message::Text(response.to_string().into())).await.unwrap();
+        while let Some(Ok(frame)) = ws.next().await {
+            assert!(!frame.is_text(), "the ACP request must not reach GPT");
+        }
+    });
+    let workspace = tempfile::tempdir().unwrap();
+    let mut gateway = super::super::server::start(
+        "127.0.0.1:0".parse().unwrap(), Arc::new(TransportHost(Some(base))),
+        workspace.path().join("identity.sqlite"), super::super::server::Options::default(),
+    ).await.unwrap();
+    let mut request = format!("ws://{}/v1/responses", gateway.addr).into_client_request().unwrap();
+    request.headers_mut().insert("authorization", "Bearer fixture-key".parse().unwrap());
+    request.headers_mut().insert("thread-id", "gpt-to-acp".parse().unwrap());
+    let (mut socket, _) = connect_async(request).await.unwrap();
+    let tool = json!({"type":"function","name":"exec_command","description":"文".repeat(7286),
+        "parameters":{"type":"object","properties":{"cmd":{"type":"string"}}}});
+    let call = json!({"type":"function_call","call_id":"call_old","name":"exec_command","arguments":"{}"});
+    let receipt = json!({"type":"function_call_output","call_id":"call_old","output":"completed output"});
+    let turns = [
+        json!({"type":"response.create","model":"gpt-6.3-astra","tools":[tool],"input":[
+            {"type":"message","role":"user","content":"before switch"},call,receipt]}),
+        json!({"type":"response.create","model":"antigravity/fixture-model","input":"wrong anchor",
+            "previous_response_id":"resp_unknown"}),
+        json!({"type":"response.create","model":"antigravity/fixture-model","input":"after switch",
+            "reasoning":{"effort":"xhigh"},"previous_response_id":"resp_gpt_fixture","tools":[tool]}),
+        json!({"type":"response.create","model":"antigravity/fixture-model","input":"queued after switch"}),
+    ];
+    for turn in turns {
+        socket.send(Message::Text(turn.to_string().into())).await.unwrap();
+    }
+    let mut completed = 0;
+    let mut rejected = 0;
+    while completed < 3 {
+        let frame = tokio::time::timeout(Duration::from_secs(10), socket.next()).await.unwrap().unwrap().unwrap();
+        let Message::Text(raw) = frame else { continue };
+        let event: Value = serde_json::from_str(&raw).unwrap();
+        if event["type"] == "error" && event["error"]["code"] == "previous_response_not_found" {
+            assert_eq!(completed, 1);
+            rejected += 1;
+            continue;
+        }
+        assert!(!matches!(event["type"].as_str(), Some("error" | "response.failed")), "{event}");
+        if event["type"] == "response.completed" {
+            if completed == 0 {
+                assert_eq!(event["response"]["id"], "resp_gpt_fixture");
+            } else {
+                assert_eq!(event["response"]["model"], "antigravity/fixture-model");
+            }
+            completed += 1;
+        }
+    }
+    let checkpoint = SessionFiles::new(
+        &workspace.path().join("identity.antigravity-sessions"), "fixture-key", "gpt-to-acp",
+    ).read().await.unwrap().unwrap();
+    assert_eq!(rejected, 1);
+    for item in [call, receipt] {
+        let expected = history_item(&semantic(&item));
+        assert_eq!(checkpoint.history.iter().filter(|item| **item == expected).count(), 1, "{item}");
+    }
+    // Checkpoint histories store canonical item fingerprints, not plaintext.
+    for (role, text) in [("user", "before switch"), ("assistant", "previous answer"),
+                         ("user", "after switch"), ("user", "queued after switch")] {
+        let expected = history_item(&semantic(&json!({"type":"message","role":role,"content":text})));
+        assert_eq!(checkpoint.history.iter().filter(|item| **item == expected).count(), 1, "{text}");
+    }
+    socket.close(None).await.unwrap();
+    gateway.shutdown(Duration::from_secs(3)).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(3), upstream).await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn native_delegate_compatibility_protocols_accept_output_budgets_and_full_history() {
+    let workspace = tempfile::tempdir().unwrap();
+    let mut gateway = super::super::server::start(
+        "127.0.0.1:0".parse().unwrap(), Arc::new(TransportHost(None)),
+        workspace.path().join("identity.sqlite"), super::super::server::Options::default(),
+    ).await.unwrap();
+    let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(15)).build().unwrap();
+    let post = |path: &str, body: Value| {
+        client.post(format!("http://{}/{path}", gateway.addr))
+            .bearer_auth("fixture-key").json(&body).send()
+    };
+    let history = json!([
+        {"role":"user","content":"alpha-token probe handoff"},
+        {"role":"assistant","content":"prior answer"},
+        {"role":"user","content":"beta-token probe handoff"},
+    ]);
+    let single = json!([{"role":"user","content":"hello"}]);
+    for platform in ["workbuddy", "antigravity"] {
+        let model = format!("{platform}/fixture-model");
+        let gemini = format!("v1beta/models/{model}:generateContent");
+        for (path, body, pointer, expected) in [
+            ("v1/responses", json!({"model":model,"input":"hello","max_output_tokens":256}),
+             "/output/0/content/0/text", "early turn 1 after 0 compactions"),
+            ("v1/chat/completions", json!({"model":model,"messages":history,"max_tokens":256}),
+             "/choices/0/message/content", "loaded=0 history=alpha-token,beta-token"),
+            ("v1/completions", json!({"model":model,"prompt":"hello","max_tokens":128}),
+             "/choices/0/text", "early turn 1 after 0 compactions"),
+            ("v1/messages", json!({"model":model,"messages":history,"max_tokens":256}),
+             "/content/0/text", "loaded=0 history=alpha-token,beta-token"),
+            (&gemini, json!({"contents":[{"role":"user","parts":[{"text":"hello"}]}],
+                "generationConfig":{"maxOutputTokens":256}}),
+             "/candidates/0/content/parts/0/text", "early turn 1 after 0 compactions"),
+            ("api/chat", json!({"model":model,"messages":single,"stream":false,"options":{"num_predict":256}}),
+             "/message/content", "early turn 1 after 0 compactions"),
+        ] {
+            let response = post(path, body).await.unwrap();
+            let status = response.status();
+            let reply: Value = response.json().await.unwrap();
+            assert_eq!(status, 200, "{model} {path}: {reply}");
+            assert_eq!(reply.pointer(pointer).and_then(Value::as_str), Some(expected), "{model} {path}: {reply}");
+        }
+        for (path, body, terminal) in [
+            ("v1/responses", json!({"model":model,"input":"hello","max_output_tokens":256,"stream":true}), "response.completed"),
+            ("v1/chat/completions", json!({"model":model,"messages":single,"max_completion_tokens":256,"stream":true}), "[DONE]"),
+            ("v1/messages", json!({"model":model,"messages":single,"max_tokens":256,"stream":true}), "message_stop"),
+        ] {
+            let response = post(path, body).await.unwrap();
+            assert_eq!(response.status(), 200, "{model} {path}");
+            let text = response.text().await.unwrap();
+            // Text can span multiple SSE deltas.
+            assert!(text.contains(terminal) && text.contains("early ") && text.contains("turn 1 after 0 compactions"), "{model} {path}: {text}");
+        }
+        let invalid = post("v1/chat/completions", json!({"model":model,"messages":single,
+            "response_format":{"type":"unsupported_kind"}})).await.unwrap();
+        assert_eq!(invalid.status(), 400);
+        for (body, code) in [
+            (json!({"model":model,"previous_response_id":"resp_wb_missing",
+                "input":[{"type":"function_call_output","call_id":"call_wb_missing","output":"lost"}]}),
+                "workbuddy_conversation_expired"),
+            (json!({"model":model,"input":[history[0],history[1]]}), "workbuddy_delegate_session_lost"),
+        ] {
+            let response = post("v1/responses", body).await.unwrap();
+            assert_eq!(response.status(), 409, "{model} {code}");
+            let error: Value = response.json().await.unwrap();
+            assert_eq!(error["error"]["code"], code);
+        }
+    }
+    gateway.shutdown(Duration::from_secs(3)).await.unwrap();
 }

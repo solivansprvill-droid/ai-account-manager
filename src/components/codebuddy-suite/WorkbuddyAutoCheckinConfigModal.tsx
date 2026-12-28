@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { AutoCheckinLogHeader } from './AutoCheckinLogHeader';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { LOCAL_HISTORY_TIMEOUT, useLocalHistory } from '../../hooks/useLocalHistory';
+import { LOCAL_HISTORY_TIMEOUT, useLocalHistory, type LocalHistoryRead } from '../../hooks/useLocalHistory';
 import {
   X,
   Clock,
@@ -9,15 +10,13 @@ import {
   History,
   Trash2,
   Play,
-  CheckCircle,
-  XCircle,
   Loader2,
-  ChevronDown,
-  ChevronUp,
 } from 'lucide-react';
-import { useEscClose } from '../../hooks/useEscClose';
+import { useEscCloseTopmost } from '../../hooks/useEscClose';
+import { useModalFocusTrap } from '../../hooks/useModalFocusTrap';
 import {
   WorkbuddyAutoCheckinConfig,
+  WorkbuddyAutoCheckinLogRecord,
   parseTimeToMinutes,
   getWorkbuddyAutoCheckinLogsAsync,
   stageWorkbuddyAutoCheckinLegacyLogs,
@@ -25,20 +24,46 @@ import {
   runWorkbuddyAutoCheckinCycleIfNeeded,
   WORKBUDDY_AUTO_CHECKIN_LOGS_CHANGED_EVENT,
 } from '../../services/workbuddyAutoCheckinService';
+import { Switch } from '../ui/Switch';
+
+export interface AutoCheckinConfigModalService {
+  getLogsAsync: (
+    retry?: boolean,
+  ) => Promise<LocalHistoryRead<WorkbuddyAutoCheckinLogRecord>>;
+  clearLogs: () => Promise<void>;
+  runCycle: (force?: boolean) => Promise<string>;
+  logsChangedEvent: string;
+  stageLegacyLogs?: () => Promise<void>;
+  logLabel?: string;
+}
+
+const WORKBUDDY_CONFIG_MODAL_SERVICE: AutoCheckinConfigModalService = {
+  getLogsAsync: getWorkbuddyAutoCheckinLogsAsync,
+  clearLogs: clearWorkbuddyAutoCheckinLogs,
+  runCycle: runWorkbuddyAutoCheckinCycleIfNeeded,
+  logsChangedEvent: WORKBUDDY_AUTO_CHECKIN_LOGS_CHANGED_EVENT,
+  stageLegacyLogs: stageWorkbuddyAutoCheckinLegacyLogs,
+  logLabel: 'WorkbuddyAutoCheckin',
+};
 
 interface WorkbuddyAutoCheckinConfigModalProps {
   config: WorkbuddyAutoCheckinConfig;
   onSave: (newConfig: WorkbuddyAutoCheckinConfig) => Promise<void>;
   onClose: () => void;
+  service?: AutoCheckinConfigModalService;
 }
 
 export function WorkbuddyAutoCheckinConfigModal({
   config,
   onSave,
   onClose,
+  service,
 }: WorkbuddyAutoCheckinConfigModalProps) {
   const { t } = useTranslation();
-  useEscClose(true, onClose);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useEscCloseTopmost(true, onClose, dialogRef);
+  useModalFocusTrap(dialogRef, true);
+  const activeService = service ?? WORKBUDDY_CONFIG_MODAL_SERVICE;
 
   const [activeTab, setActiveTab] = useState<'settings' | 'history'>('settings');
   const [enabled, setEnabled] = useState(config.enabled);
@@ -48,7 +73,11 @@ export function WorkbuddyAutoCheckinConfigModal({
 
   const {
     records: logs, loading: logsLoading, error: logsError, migrationPending, refresh: refreshLogs, cleared: clearVisibleLogs,
-  } = useLocalHistory(getWorkbuddyAutoCheckinLogsAsync, WORKBUDDY_AUTO_CHECKIN_LOGS_CHANGED_EVENT, stageWorkbuddyAutoCheckinLegacyLogs);
+  } = useLocalHistory(
+    activeService.getLogsAsync,
+    activeService.logsChangedEvent,
+    activeService.stageLegacyLogs,
+  );
   const [saving, setSaving] = useState(false);
   const [manualTesting, setManualTesting] = useState(false);
   const [expandedLogIds, setExpandedLogIds] = useState<Record<string, boolean>>({});
@@ -87,7 +116,7 @@ export function WorkbuddyAutoCheckinConfigModal({
     setManualTesting(true);
     setError(null);
     try {
-      const result = await runWorkbuddyAutoCheckinCycleIfNeeded(true);
+      const result = await activeService.runCycle(true);
       refreshLogs();
       if (result === 'retry') {
         setError(
@@ -100,9 +129,11 @@ export function WorkbuddyAutoCheckinConfigModal({
         setError(
           t('common.shared.checkin.manualTestAlreadyRunning', '自动签到任务正在执行，请稍后查看记录。'),
         );
+      } else if (result === 'no_accounts') {
+        setError(t('workbuddy.checkin.noAccounts', '暂无账号可签到'));
       }
     } catch (err) {
-      console.warn('[WorkbuddyAutoCheckin] 手动测试自动签到异常:', err);
+      console.warn(`[${activeService.logLabel ?? 'WorkbuddyAutoCheckin'}] 手动测试自动签到异常:`, err);
       const message = err instanceof Error ? err.message : String(err);
       setError(
         t('common.shared.checkin.manualTestFailed', '测试执行失败：{{message}}', { message }),
@@ -115,7 +146,7 @@ export function WorkbuddyAutoCheckinConfigModal({
   const handleClearLogs = async () => {
     setError(null);
     try {
-      await clearWorkbuddyAutoCheckinLogs();
+      await activeService.clearLogs();
       clearVisibleLogs();
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -132,22 +163,21 @@ export function WorkbuddyAutoCheckinConfigModal({
     }));
   };
 
-  const formatDuration = (ms: number): string => {
-    if (ms < 1000) {
-      return `${ms} 毫秒`;
-    }
-    return `${(ms / 1000).toFixed(2)} 秒`;
-  };
-
   return (
     <div className="modal-overlay auto-checkin-config-overlay">
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('common.shared.checkin.tabSettings')}
+        tabIndex={-1}
         className="modal-content auto-checkin-config-modal"
       >
         <div className="modal-header auto-checkin-modal-header">
           <div className="auto-checkin-tabs-nav">
             <button
               className={`auto-checkin-tab-item ${activeTab === 'settings' ? 'active' : ''}`}
+              aria-current={activeTab === 'settings' ? 'page' : undefined}
               onClick={() => setActiveTab('settings')}
             >
               <Settings size={14} />
@@ -155,6 +185,7 @@ export function WorkbuddyAutoCheckinConfigModal({
             </button>
             <button
               className={`auto-checkin-tab-item ${activeTab === 'history' ? 'active' : ''}`}
+              aria-current={activeTab === 'history' ? 'page' : undefined}
               onClick={() => setActiveTab('history')}
             >
               <History size={14} />
@@ -163,7 +194,7 @@ export function WorkbuddyAutoCheckinConfigModal({
             </button>
           </div>
 
-          <button className="modal-close" onClick={onClose}>
+          <button aria-label={t('common.close')} className="modal-close" onClick={onClose}>
             <X size={18} />
           </button>
         </div>
@@ -183,14 +214,7 @@ export function WorkbuddyAutoCheckinConfigModal({
                     )}
                   </span>
                 </div>
-                <label className="toggle-switch">
-                  <input
-                    type="checkbox"
-                    checked={enabled}
-                    onChange={(e) => setEnabled(e.target.checked)}
-                  />
-                  <span className="slider round"></span>
-                </label>
+                <Switch checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
               </div>
 
               <div className={`config-form-section ${!enabled ? 'disabled' : ''}`}>
@@ -300,44 +324,14 @@ export function WorkbuddyAutoCheckinConfigModal({
                 <div className="auto-checkin-history-list">
                   {logs.map((log) => {
                     const isExpanded = !!expandedLogIds[log.id];
-                    const isSuccess = log.status === 'success';
-                    const isPartial = log.status === 'partial';
 
                     return (
                       <div key={log.id} className="history-log-item">
-                        <div className="history-log-header" onClick={() => toggleExpand(log.id)}>
-                          <div className="history-log-main-info">
-                            <span className="log-timestamp">{log.timestamp}</span>
-                            <span className="log-duration-badge" title="累计签到耗时">
-                              <Clock size={11} />
-                              {formatDuration(log.durationMs)}
-                            </span>
-                          </div>
-
-                          <div className="history-log-meta">
-                            <span
-                              className={`log-status-badge ${
-                                isSuccess ? 'success' : isPartial ? 'partial' : 'failed'
-                              }`}
-                            >
-                              {isSuccess ? (
-                                <CheckCircle size={12} />
-                              ) : (
-                                <XCircle size={12} />
-                              )}
-                              {isSuccess
-                                ? `成功 (${log.successCount + log.alreadyCheckedCount}/${log.totalAccounts})`
-                                : isPartial
-                                  ? `部分成功 (${log.successCount + log.alreadyCheckedCount}/${log.totalAccounts})`
-                                  : `未完成`}
-                            </span>
-                            {log.details && log.details.length > 0 && (
-                              <button className="btn-icon-toggle">
-                                {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                              </button>
-                            )}
-                          </div>
-                        </div>
+                        <AutoCheckinLogHeader
+                          log={log}
+                          expanded={isExpanded}
+                          onToggle={() => toggleExpand(log.id)}
+                        />
 
                         {isExpanded && log.details && log.details.length > 0 && (
                           <div className="history-log-details">
@@ -357,10 +351,10 @@ export function WorkbuddyAutoCheckinConfigModal({
                                   }`}
                                 >
                                   {item.status === 'success'
-                                    ? `签到成功 ${item.credit ? `(+${item.credit})` : ''}`
+                                    ? `${t('common.shared.checkin.detailSuccess')}${item.credit ? ` (+${item.credit})` : ''}`
                                     : item.status === 'already_checked'
-                                      ? '今日已领'
-                                      : item.message || '签到异常'}
+                                      ? t('common.shared.checkin.detailAlreadyClaimed')
+                                      : item.message || t('common.shared.checkin.detailError')}
                                 </span>
                               </div>
                             ))}

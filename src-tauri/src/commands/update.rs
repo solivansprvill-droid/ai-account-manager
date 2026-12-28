@@ -91,9 +91,11 @@ pub fn patch_update_settings(
 
 /// Check if a version jump occurred (for post-update changelog display)
 #[tauri::command]
-pub fn check_version_jump() -> Result<Option<VersionJumpInfo>, String> {
+pub async fn check_version_jump() -> Result<Option<VersionJumpInfo>, String> {
     let started = Instant::now();
-    let result = update_checker::check_version_jump();
+    let result = tokio::task::spawn_blocking(update_checker::check_version_jump)
+        .await
+        .map_err(|error| error.to_string())?;
     match &result {
         Ok(Some(info)) => logger::log_info(&format!(
             "[StartupPerf][UpdaterCommand] check_version_jump hit in {}ms: {} -> {}",
@@ -179,8 +181,14 @@ pub fn update_log(level: String, message: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn get_update_runtime_info() -> Result<UpdateRuntimeInfo, String> {
-    Ok(linux_updater::get_update_runtime_info())
+pub async fn get_update_runtime_info() -> Result<UpdateRuntimeInfo, String> {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        tokio::task::spawn_blocking(linux_updater::get_update_runtime_info),
+    )
+    .await
+    .map_err(|_| "UPDATE_RUNTIME_DETECTION_TIMEOUT")?
+    .map_err(|error| error.to_string())
 }
 
 #[tauri::command]

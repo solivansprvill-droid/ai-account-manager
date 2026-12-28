@@ -2,10 +2,10 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { listen } from '@tauri-apps/api/event';
 import { useTranslation } from 'react-i18next';
-import { Bird, History, Minus, Square, X } from 'lucide-react';
+import { Bird, Clock, Fingerprint, History, Minus, Square, X } from 'lucide-react';
 import { useCodexPelicanStore } from '../../../stores/useCodexPelicanStore';
 import { activePelican, cancelPelican, cleanupExpiredPelican } from '../../../services/codexPelicanService';
-import { isPelicanRunning, pelicanCompletedCount, type CodexPelicanBatch } from '../../../types/codexPelican';
+import { isFingerprintBatch, isPelicanRunning, pelicanCompletedCount, type CodexPelicanBatch } from '../../../types/codexPelican';
 import { isPrivacyModeEnabledByDefault, maskSensitiveValue, PRIVACY_MODE_CHANGED_EVENT } from '../../../utils/privacy';
 import { ModalErrorMessage } from '../../ModalErrorMessage';
 import { PelicanConfirm } from './PelicanConfirm';
@@ -17,6 +17,7 @@ const PelicanSetup = lazy(() => import('./PelicanSetup').then((module) => ({ def
 const PelicanResults = lazy(() => import('./PelicanResults').then((module) => ({ default: module.PelicanResults })));
 
 const PelicanHistory = lazy(() => import('./PelicanHistory').then((module) => ({ default: module.PelicanHistory })));
+const PelicanMonitor = lazy(() => import('./PelicanMonitor').then((module) => ({ default: module.PelicanMonitor })));
 
 export function CodexPelicanHost() {
   const { t } = useTranslation();
@@ -87,11 +88,13 @@ export function CodexPelicanHost() {
 
   if (!state.visible) {
     return state.active ? createPortal(<button className="pelican-floating btn btn-primary" onClick={() => state.open()}>
-      <Bird size={18} /><span>{t('pelican.title')} · {pelicanCompletedCount(state.active)}/{state.active.items.length} · {t(`pelican.${state.active.status}`)}</span>
+      {isFingerprintBatch(state.active) ? <Fingerprint size={18} /> : <Bird size={18} />}
+      <span>{t(isFingerprintBatch(state.active) ? 'pelican.fingerprint.modeFingerprint' : 'pelican.title')} · {pelicanCompletedCount(state.active)}/{state.active.items.length} · {t(`pelican.${state.active.status}`)}</span>
     </button>, document.body) : null;
   }
   const batch = state.batch;
   const resultsView = state.view === 'results' && !!batch;
+  const fingerprintResults = resultsView && isFingerprintBatch(batch);
   const activeView = state.view === 'results' && batch?.id === state.active?.id;
   const ask = (action: 'stop' | 'close') => { setError(null); setConfirm(action); };
   const close = () => {
@@ -99,28 +102,37 @@ export function CodexPelicanHost() {
     else state.minimize();
   };
   return createPortal(<div className="pelican-overlay">
-    <section key={resultsView ? 'results' : 'configuration'} className={`pelican-dialog${resultsView ? ' pelican-results-dialog' : ''}`} role="dialog" aria-modal="true" aria-labelledby="pelican-title" onKeyDown={(event) => {
-      if (event.key === 'Escape' && !confirm) { event.stopPropagation(); close(); }
-      if (event.key === 'Tab' && !confirm) {
-        const controls = event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), summary');
-        const first = controls[0]; const last = controls[controls.length - 1];
-        if (first && event.shiftKey && (document.activeElement === first || document.activeElement === headingRef.current)) { event.preventDefault(); last.focus(); }
-        if (last && !event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-      }
-    }}>
-      <header className="pelican-header"><h2 id="pelican-title" ref={headingRef} tabIndex={-1}><Bird size={23} />{t(resultsView ? 'pelican.results' : 'pelican.title')}</h2>
+    <section
+      key={resultsView ? 'results' : 'configuration'}
+      className={`pelican-dialog${resultsView ? (fingerprintResults ? ' pelican-fp-results-dialog' : ' pelican-results-dialog') : ''}`}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="pelican-title"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && !confirm) { event.stopPropagation(); close(); }
+        if (event.key === 'Tab' && !confirm) {
+          const controls = event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), summary');
+          const first = controls[0]; const last = controls[controls.length - 1];
+          if (first && event.shiftKey && (document.activeElement === first || document.activeElement === headingRef.current)) { event.preventDefault(); last.focus(); }
+          if (last && !event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+        }
+      }}
+    >
+      <header className="pelican-header"><h2 id="pelican-title" ref={headingRef} tabIndex={-1}>{fingerprintResults ? <Fingerprint size={23} /> : <Bird size={23} />}{t(fingerprintResults ? 'pelican.fingerprint.resultsTitle' : resultsView ? 'pelican.results' : 'pelican.title')}</h2>
         <div className="pelican-actions"><button className="btn btn-secondary" aria-label={t('pelican.minimize')} title={t('pelican.minimize')} onClick={() => state.minimize()}><Minus size={18} /></button>
           <button className="btn btn-secondary" aria-label={t('common.close')} title={t('common.close')} onClick={close}><X size={18} /></button></div></header>
       {!resultsView && <nav className="pelican-tabs">
         <button className={`btn pelican-tab${state.view === 'setup' ? ' is-active' : ''}`} aria-current={state.view === 'setup' ? 'page' : undefined} disabled={state.starting || isPelicanRunning(state.active)} onClick={() => { setError(null); state.show('setup'); }}>{t('pelican.newTest')}</button>
         {state.active && <button className={`btn pelican-tab${state.view === 'results' ? ' is-active' : ''}`} aria-current={state.view === 'results' ? 'page' : undefined} onClick={() => { setError(null); state.show('results'); }}>{t('pelican.current')}</button>}
+        <button className={`btn pelican-tab${state.view === 'monitor' ? ' is-active' : ''}`} aria-current={state.view === 'monitor' ? 'page' : undefined} onClick={() => { setError(null); state.show('monitor'); }}><Clock size={15} />{t('pelicanMonitor.title')}</button>
         <button className={`btn pelican-tab${state.view === 'history' ? ' is-active' : ''}`} aria-current={state.view === 'history' ? 'page' : undefined} onClick={() => { setError(null); state.show('history'); }}><History size={15} />{t('pelican.history')}</button>
       </nav>}
       <div className="pelican-body">
         <ModalErrorMessage message={connectionError ? pelicanError(connectionError, t) : null} />
         {connectionError && <button className="btn btn-secondary" onClick={() => setListenerAttempt((attempt) => attempt + 1)}>{t('common.refresh')}</button>}
         <Suspense fallback={<span role="status">{t('common.loading')}</span>}>
-          {state.view === 'setup' && <PelicanSetup key={state.sourceMode} mask={mask} />}
+          {state.view === 'setup' && <PelicanSetup mask={mask} />}
+          {state.view === 'monitor' && <PelicanMonitor mask={mask} />}
           {state.view === 'results' && batch && <PelicanResults batch={batch} mask={mask} />}
           {state.view === 'history' && <PelicanHistory />}
         </Suspense>

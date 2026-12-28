@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -347,14 +347,14 @@ fn load_local_announcements() -> Result<Option<AnnouncementResponse>, String> {
     Ok(None)
 }
 
-fn get_read_ids() -> Result<Vec<String>, String> {
+fn get_read_ids() -> Result<BTreeSet<String>, String> {
     let path = get_read_ids_path()?;
     if !path.exists() {
-        return Ok(Vec::new());
+        return Ok(BTreeSet::new());
     }
     let content = fs::read_to_string(&path).map_err(|e| format!("读取公告已读状态失败: {}", e))?;
     if content.trim().is_empty() {
-        return Ok(Vec::new());
+        return Ok(BTreeSet::new());
     }
     match serde_json::from_str(&content) {
         Ok(ids) => Ok(ids),
@@ -378,16 +378,32 @@ fn get_read_ids() -> Result<Vec<String>, String> {
                     backup_error
                 )),
             }
-            Ok(Vec::new())
+            Ok(BTreeSet::new())
         }
     }
 }
 
-fn save_read_ids(ids: &[String]) -> Result<(), String> {
-    let content =
-        serde_json::to_string_pretty(ids).map_err(|e| format!("序列化公告已读状态失败: {}", e))?;
-    crate::modules::atomic_write::write_string_atomic(&get_read_ids_path()?, &content)
-        .map_err(|e| format!("写入公告已读状态失败: {}", e))
+// A mark operation only adds ids. Preserve notifications from other locales
+// and merge concurrent windows under the same file lock as the commit.
+fn merge_read_ids(path: &Path, ids: Vec<String>) -> Result<(), String> {
+    crate::modules::atomic_write::update_string_atomic(path, |raw| {
+        let mut read: BTreeSet<String> = match raw.filter(|s| !s.trim().is_empty()) {
+            Some(content) => {
+                serde_json::from_str(content).map_err(|e| format!("读取公告已读状态失败: {e}"))?
+            }
+            None => BTreeSet::new(),
+        };
+        read.extend(ids);
+        serde_json::to_string_pretty(&read).map_err(|e| format!("序列化公告已读状态失败: {e}"))
+    })
+}
+
+async fn announcement_io<T: Send + 'static>(
+    task: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(task)
+        .await
+        .map_err(|e| format!("公告读写任务失败: {e}"))?
 }
 
 fn parse_version(value: &str) -> Vec<i64> {
@@ -687,6 +703,12 @@ fn apply_localized_sponsor_module(module: &SponsorModule, locale: &str) -> Spons
 
 fn apply_localized_sponsor(sponsor: &Sponsor, locale: &str) -> Sponsor {
     let mut localized = sponsor.clone();
+    if sponsor.id == "apikey-fun" {
+        if let Some(integration) = localized.integration.as_mut() {
+            integration.base_url = format!("{}/v1", super::apikey_fun_links::endpoint(false));
+            integration.base_url_aliases.clear();
+        }
+    }
     if let Some(locales) = &sponsor.locales {
         let lower_locale = locale.to_lowercase();
         let matched_key = locales.keys().find(|key| {
@@ -786,7 +808,7 @@ fn filter_sponsor_module(
 }
 
 async fn load_announcements_raw() -> Result<AnnouncementResponse, String> {
-    if let Some(local_data) = load_local_announcements()? {
+    if let Some(local_data) = announcement_io(load_local_announcements).await? {
         return Ok(local_data);
     }
 
@@ -801,7 +823,7 @@ pub async fn get_announcement_state() -> Result<AnnouncementState, String> {
     let locale = config::get_user_config().language.to_lowercase();
     let raw_payload = load_announcements_raw().await?;
     let announcements = filter_announcements(raw_payload.announcements, current_version, &locale);
-    let read_ids = get_read_ids()?;
+    let read_ids = announcement_io(get_read_ids).await?;
 
     let unread_ids: Vec<String> = announcements
         .iter()
@@ -887,23 +909,37 @@ pub async fn force_refresh_top_right_ad() -> Result<TopRightAdState, String> {
 }
 
 pub async fn mark_announcement_as_read(id: &str) -> Result<(), String> {
-    let mut read_ids = get_read_ids()?;
-    if !read_ids.iter().any(|item| item == id) {
-        read_ids.push(id.to_string());
-        save_read_ids(&read_ids)?;
-    }
-    Ok(())
+    let id = id.to_owned();
+    announcement_io(move || merge_read_ids(&get_read_ids_path()?, vec![id])).await
 }
 
-pub async fn mark_all_announcements_as_read() -> Result<(), String> {
-    let current_version = env!("CARGO_PKG_VERSION");
-    let locale = config::get_user_config().language.to_lowercase();
-    let raw_payload = load_announcements_raw().await?;
-    let announcements = filter_announcements(raw_payload.announcements, current_version, &locale);
-    let ids: Vec<String> = announcements.iter().map(|item| item.id.clone()).collect();
-    save_read_ids(&ids)
+// Use the exact snapshot the user acknowledged. A later feed may contain
+// new messages, or even belong to a different language.
+pub async fn mark_all_announcements_as_read(ids: Vec<String>) -> Result<(), String> {
+    announcement_io(move || merge_read_ids(&get_read_ids_path()?, ids)).await
 }
 
 pub async fn force_refresh_announcements() -> Result<AnnouncementState, String> {
     get_announcement_state().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn marking_visible_notifications_read_keeps_other_locales_and_concurrent_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("read.json");
+        fs::write(&path, r#"["other-locale"]"#).unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(|| merge_read_ids(&path, vec!["one".into(), "two".into()]).unwrap());
+            scope.spawn(|| merge_read_ids(&path, vec!["two".into(), "three".into()]).unwrap());
+        });
+        let ids: Vec<String> = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(ids, ["one", "other-locale", "three", "two"]);
+        fs::write(&path, "incomplete").unwrap();
+        assert!(merge_read_ids(&path, vec!["other".into()]).is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), "incomplete");
+    }
 }

@@ -25,7 +25,8 @@ export type WakeupTaskHistoryStatus =
   | 'failed'
   | 'skipped_timeout'
   | 'skipped_app_closed'
-  | 'skipped_manual';
+  | 'skipped_manual'
+  | 'skipped_quota';
 
 export interface CodexWakeupSchedule {
   kind: CodexWakeupScheduleKind;
@@ -35,7 +36,21 @@ export interface CodexWakeupSchedule {
   interval_hours?: number;
   quota_reset_window?: CodexWakeupQuotaResetWindow;
   quota_reset_delay_minutes?: number;
+  account_stagger_minutes?: number;
   startup_delay_minutes?: number;
+}
+
+export interface CodexWakeupStaggerProgress {
+  round_id: string;
+  anchor_account_id: string;
+  anchor_reset_at: number;
+  total_count: number;
+  completed_count: number;
+  success_count: number;
+  failure_count: number;
+  skipped_count: number;
+  next_account_id?: string;
+  next_due_at?: number;
 }
 
 export interface CodexWakeupTask {
@@ -44,6 +59,7 @@ export interface CodexWakeupTask {
   enabled: boolean;
   account_ids: string[];
   use_api_service_pool?: boolean;
+  session_ids?: string[];
   prompt?: string;
   model?: string;
   model_display_name?: string;
@@ -60,6 +76,7 @@ export interface CodexWakeupTask {
   last_failure_count?: number;
   last_duration_ms?: number;
   next_run_at?: number;
+  stagger_progress?: CodexWakeupStaggerProgress;
 }
 
 export interface CodexWakeupModelPreset {

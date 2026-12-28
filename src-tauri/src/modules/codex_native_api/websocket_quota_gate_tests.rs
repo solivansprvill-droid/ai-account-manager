@@ -291,6 +291,24 @@ async fn websocket_late_quota_checks_remaining_candidates_after_reopening() {
 }
 
 #[tokio::test]
+async fn heartbeat_only_after_interrupt_cannot_extend_the_idle_timeout_or_replay() {
+    let mut limits = policy();
+    limits.websocket_idle_timeout = Duration::from_millis(500);
+    limits.total_timeout = Duration::from_secs(5);
+    let fixture = Fixture::start(Behavior::HeartbeatsAfterInterrupt, limits, false).await;
+    let mut socket = connect(&fixture).await;
+    send(&mut socket, request()).await;
+    assert_eq!(next(&mut socket).await["response"]["id"], "backup-active");
+    send(&mut socket, json!({"type":"response.interrupt","response_id":"backup-active"})).await;
+    let error = next(&mut socket).await;
+    assert_eq!(error["error"]["code"], "upstream_idle_timeout", "{error}");
+    assert_eq!(fixture.first.requests.lock().unwrap().len(), 2);
+    assert_eq!(fixture.second.attempts.load(Ordering::SeqCst), 0);
+    drop(socket);
+    fixture.finish().await;
+}
+
+#[tokio::test]
 async fn websocket_old_published_id_cannot_interrupt_replacement_response() {
     let fixture = Fixture::start_with_second(
         gate(false, None, false, false),
@@ -514,6 +532,14 @@ pub(super) async fn http_endpoint(
                 events.push(business.clone());
             }
         }
+    }
+    if matches!(state.behavior, Behavior::Continuation { .. }) {
+        events.push(json!({"type":"response.completed","response":{"id":response_id,
+            "status":"completed","output":[{"type":"function_call","call_id":"bridge-call",
+            "name":"lookup","arguments":"{}","status":"completed"}]}}));
+        let body = events.iter().map(|event| format!("data: {event}\n\n")).collect::<String>();
+        return Response::builder().header("content-type", "text/event-stream")
+            .body(axum::body::Body::from(body)).unwrap();
     }
     let final_event = if rejected {
         json!({"type":"error","status":429,"error":{"code":"subscription_sharing_usage_limit_exceeded","type":"usage_limit_reached","message":"Synthetic quota exhausted","resets_in_seconds":60}})

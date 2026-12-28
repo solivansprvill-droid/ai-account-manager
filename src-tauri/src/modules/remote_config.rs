@@ -65,6 +65,8 @@ pub struct RemoteUpdatePromptPolicy {
 #[serde(rename_all = "camelCase")]
 pub struct RemoteConfigPayload {
     #[serde(default)]
+    api_relay_providers: Option<serde_json::Value>,
+    #[serde(default)]
     pub version: String,
     /// OAuth hosted login 中使用的官方桌面版本；留空时使用内置默认值。
     #[serde(default)]
@@ -94,6 +96,8 @@ pub struct RemoteConfigAppliedRule {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteConfigState {
+    pub relay_routes: super::apikey_fun_links::Routes,
+    pub relay_migrated: bool,
     pub version: String,
     pub codex_oauth_app_version: String,
     pub updated_at: i64,
@@ -434,6 +438,8 @@ fn build_state(payload: RemoteConfigPayload, updated_at: i64) -> RemoteConfigSta
             .to_string();
 
     RemoteConfigState {
+        relay_routes: super::apikey_fun_links::current(),
+        relay_migrated: false,
         version: payload.version,
         codex_oauth_app_version: normalize_codex_oauth_app_version(
             &payload.codex_oauth_app_version,
@@ -462,7 +468,7 @@ fn load_remote_config_raw() -> Result<(RemoteConfigPayload, i64), String> {
 
 pub async fn get_remote_config_state() -> Result<RemoteConfigState, String> {
     let (payload, updated_at) = load_remote_config_raw()?;
-    Ok(build_state(payload, updated_at))
+    state_with_routes(payload, updated_at).await
 }
 
 pub(super) async fn prefers_project_codex_model_catalog() -> bool {
@@ -476,6 +482,14 @@ pub(super) async fn prefers_project_codex_model_catalog() -> bool {
 }
 
 pub async fn force_refresh_remote_config_state() -> Result<RemoteConfigState, String> {
-    let (payload, updated_at) = load_remote_config_raw()?;
-    Ok(build_state(payload, updated_at))
+    get_remote_config_state().await
+}
+
+async fn state_with_routes(payload: RemoteConfigPayload, updated_at: i64) -> Result<RemoteConfigState, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let migrated = super::apikey_fun_links::refresh(payload.api_relay_providers.as_ref());
+        let mut state = build_state(payload, updated_at);
+        state.relay_migrated = migrated;
+        state
+    }).await.map_err(|e| e.to_string())
 }

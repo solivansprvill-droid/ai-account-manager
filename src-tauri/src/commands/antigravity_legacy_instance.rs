@@ -118,6 +118,12 @@ pub struct DesktopAccountUsage {
 
 #[tauri::command]
 pub async fn antigravity_legacy_list_instances() -> Result<Vec<InstanceProfileView>, String> {
+    use super::instance_list::InstanceList;
+    static READER: InstanceList<InstanceProfileView> = InstanceList::new();
+    READER.read("antigravity_legacy", read_instance_list).await
+}
+
+fn read_instance_list() -> Result<Vec<InstanceProfileView>, String> {
     let store = modules::antigravity_legacy_instance::load_instance_store()?;
     let default_settings = store.default_settings.clone();
     let process_entries = modules::process::collect_antigravity_legacy_process_entries();
@@ -299,7 +305,7 @@ pub async fn antigravity_legacy_start_instance(
         let _permit = modules::account::try_begin_antigravity_switch(
             &modules::account::ANTIGRAVITY_SWITCH_GATE,
         )?;
-        modules::process::ensure_antigravity_legacy_launch_path_configured()?;
+        super::system::antigravity_client_version::desktop().await?;
         let default_dir = modules::antigravity_legacy_instance::get_default_user_data_dir()?;
         let default_dir_str = default_dir.to_string_lossy().to_string();
         let default_settings = modules::antigravity_legacy_instance::load_default_settings()?;
@@ -313,8 +319,7 @@ pub async fn antigravity_legacy_start_instance(
             None => modules::antigravity_proxy::LaunchProxy::Follow,
         };
         if let Some(account_id) = default_bind_account_id.as_deref() {
-            let writes_db = desktop_writes_state_db().await?;
-            modules::account::prepare_antigravity_switch(account_id, writes_db).await?;
+            modules::account::prepare_antigravity_switch(account_id).await?;
         }
         let extra_args = modules::process::antigravity_restart_args(
             AntigravityRestartClient::Desktop,
@@ -394,6 +399,7 @@ async fn start_named_instance(
         .iter()
         .find(|item| item.id == instance_id)
         .ok_or("实例不存在")?;
+    super::system::antigravity_client_version::desktop().await?;
     let mut selected = instance.clone();
     if let Some(account_id) = account_id.as_ref() {
         selected.bind_account_id = Some(account_id.clone());
@@ -401,6 +407,11 @@ async fn start_named_instance(
     let instance = &selected;
 
     if !launch {
+        if let Some(id) = account_id.clone() {
+            tokio::task::spawn_blocking(move || modules::account::load_account(&id)?.require_saved_login())
+                .await
+                .map_err(|error| error.to_string())??;
+        }
         let updated = modules::antigravity_legacy_instance::update_instance(
             modules::antigravity_legacy_instance::UpdateInstanceParams {
                 instance_id: instance.id.clone(), name: None, working_dir: None, extra_args: None,
@@ -481,13 +492,7 @@ async fn start_named_instance(
         None => modules::antigravity_proxy::LaunchProxy::Follow,
     };
     let account = match bound_account_id.as_deref() {
-        Some(id) => {
-            #[cfg(target_os = "windows")]
-            let writes_db = isolation.is_none();
-            #[cfg(not(target_os = "windows"))]
-            let writes_db = desktop_writes_state_db().await?;
-            Some(modules::account::prepare_antigravity_switch(id, writes_db).await?)
-        },
+        Some(id) => Some(modules::account::prepare_antigravity_switch(id).await?),
         None => None,
     };
     #[cfg(target_os = "windows")]
@@ -736,11 +741,4 @@ mod launch_picker_tests {
         ).await.unwrap_err();
         assert_eq!(error, "主实例切号请使用 switch_account");
     }
-}
-
-
-async fn desktop_writes_state_db() -> Result<bool, String> {
-    use modules::antigravity_legacy_instance::{resolve_auth_mode, AntigravityDesktopAuthMode};
-    tokio::task::spawn_blocking(|| resolve_auth_mode() == AntigravityDesktopAuthMode::LegacyStateDb)
-        .await.map_err(|error| error.to_string())
 }

@@ -13,19 +13,13 @@ import {
   useMemo,
   useRef,
   useState,
-  type ReactNode,
 } from "react";
-import {
-  Activity,
-  Image,
-  KeyRound,
-  Users,
-} from "lucide-react";
+import { serviceTabRegistry, type ServiceTab } from "../components/codex/serviceTabRegistry";
 import { listen } from "@tauri-apps/api/event";
 import { subscribeCodexLocalAccessStateUpdates } from "../utils/codexLocalAccessStateUpdates";
+import { subscribeVisibleInterval } from "../utils/mainWindowContentVisibility";
 import { confirm as confirmDialog } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
-import { CodexIcon } from "../components/icons/CodexIcon";
 import {
   findGroupByPlatform,
   resolveGroupChildName,
@@ -113,8 +107,7 @@ import { useApiServiceAccountMask } from "../components/codex/CodexApiServiceFie
 import { useCodexTestModels } from "../hooks/useCodexTestModels";
 
 
-type ServiceTab = "overview" | "keys" | "accounts" | "models" | "logs";
-type StatsLogTab = "accounts" | "logs" | "models" | "keys";
+type StatsLogTab = "usage" | "accounts" | "logs" | "models" | "keys";
 export type CopyField =
   | "baseUrl"
   | "lanBaseUrl"
@@ -236,6 +229,8 @@ function formatIntegerDraftValue(value: number | null | undefined): string {
   return String(Math.trunc(value ?? 0));
 }
 
+function parsePriceDraftValue(value: string, allowEmpty: false): number;
+function parsePriceDraftValue(value: string, allowEmpty: true): number | null;
 function parsePriceDraftValue(
   value: string,
   allowEmpty: boolean,
@@ -634,7 +629,8 @@ export function useCodexApiServicePageController() {
     useCodexApiServiceAccounts(codexAccounts, collection);
   const [groups, setGroups] = useState<CodexAccountGroup[]>([]);
   const [activeTab, setActiveTab] = useState<ServiceTab>("overview");
-  const [statsLogTab, setStatsLogTab] = useState<StatsLogTab>("logs");
+  const [logSelection, setStatsLogTab] = useState<StatsLogTab | null>(null);
+  const statsLogTab: StatsLogTab = logSelection && logSelection !== 'usage' ? logSelection : 'usage';
   const savedStatsRange = useDurableUiSetting(CODEX_API_STATS_RANGE_STORAGE_KEY);
   const statsSelection = useCodexStatsRangeSelection(savedStatsRange);
   const { key: statsRange, range: statsTimeRange } = statsSelection;
@@ -699,6 +695,7 @@ export function useCodexApiServicePageController() {
   const [pricingModalOpen, setPricingModalOpen] = useState(false);
   const [pricingDrafts, setPricingDrafts] = useState<ModelPricingDraft[]>([]);
   const [pricingError, setPricingError] = useState("");
+  const [pricingIssue, setPricingIssue] = useState<{ modelId: string; field: ModelPricingDraftField } | null>(null);
   const [pricingRepriceProgress, setPricingRepriceProgress] =
     useState<ModelPricingRepriceProgress | null>(null);
   const [timeoutsModalOpen, setTimeoutsModalOpen] = useState(false);
@@ -719,6 +716,8 @@ export function useCodexApiServicePageController() {
     useRefreshSafeDraft(collection?.sessionAffinity ?? true);
   const [sessionAffinityTtlDraft, setSessionAffinityTtlDraft] =
     useRefreshSafeDraft(formatSeconds(collection?.sessionAffinityTtlMs ?? 60 * 60 * 1000));
+  const [chatClientToolSearchDraft, setChatClientToolSearchDraft] =
+    useRefreshSafeDraft(collection?.chatClientToolSearch ?? false);
   const [responsesWebsocketsEnabledDraft, setResponsesWebsocketsEnabledDraft] =
     useRefreshSafeDraft(collection?.responsesWebsocketsEnabled ?? false);
   const [switchNoticeModeDraft, setSwitchNoticeModeDraft] =
@@ -1124,21 +1123,6 @@ export function useCodexApiServicePageController() {
       measured: (usage.inputText?.measuredRequests ?? 0).toLocaleString(),
       total: usage.requestCount.toLocaleString(),
     });
-  const formatAccountTokenUsage = (
-    usage?: CodexLocalAccessUsageStats | null,
-  ) => {
-    const totalTokens = usage?.totalTokens ?? 0;
-    if (totalTokens === 0) {
-      return t("codex.localAccess.stats.accountTokens", {
-        count: 0,
-        defaultValue: "0 Tokens",
-      });
-    }
-    return t("codex.localAccess.stats.accountTokensCompact", {
-      value: formatCompactNumber(totalTokens),
-      defaultValue: "{{value}}",
-    });
-  };
   const imageUnavailableCount =
     state?.accountHealth.filter(
       (item) => item.imageGenerationStatus === "unavailable",
@@ -1359,14 +1343,13 @@ export function useCodexApiServicePageController() {
     ) {
       return undefined;
     }
-    const timer = window.setInterval(() => {
+    return subscribeVisibleInterval(() => {
       // A newer poll would discard the response from the read it overlaps.
       if (stateReadsInFlightRef.current > 0) return;
       void reloadState().catch((error) => {
         console.error("Failed to poll Codex API service status:", error);
       });
     }, 750);
-    return () => window.clearInterval(timer);
   }, [
     collection?.enabled,
     reloadState,
@@ -1948,6 +1931,7 @@ export function useCodexApiServicePageController() {
     sessionAffinityTtlMs?: number,
     sessionIdentityMappingEnabled?: boolean,
     switchNoticeMode?: import("../types/codexLocalAccess").SwitchNoticeMode,
+    chatClientToolSearch?: boolean,
   ) => {
     const next = await saveCodexApiServiceMembers(accountIds, accounts, collection, {
       backupAccountIds,
@@ -1956,7 +1940,7 @@ export function useCodexApiServicePageController() {
       sessionAffinityTtlMs,
       imageGenerationAccountPolicies,
       officialAccountBindings,
-      sessionIdentityMappingEnabled, switchNoticeMode,
+      sessionIdentityMappingEnabled, switchNoticeMode, chatClientToolSearch,
     }, t);
     setState(next);
     void fetchAccounts().catch((error) => {
@@ -2009,6 +1993,7 @@ export function useCodexApiServicePageController() {
     sessionAffinityTtlMs?: number,
     sessionIdentityMappingEnabled?: boolean,
     switchNoticeMode?: import("../types/codexLocalAccess").SwitchNoticeMode,
+    chatClientToolSearch?: boolean,
   ) => {
     setBusy(true);
     setError("");
@@ -2022,7 +2007,7 @@ export function useCodexApiServicePageController() {
         officialAccountBindings,
         sessionAffinity,
         sessionAffinityTtlMs,
-        sessionIdentityMappingEnabled, switchNoticeMode,
+        sessionIdentityMappingEnabled, switchNoticeMode, chatClientToolSearch,
       );
       if (!next.skippedAccounts?.length) {
         setNotice(t("codex.localAccess.saveSuccess", "API 服务集合已更新"));
@@ -2604,6 +2589,7 @@ export function useCodexApiServicePageController() {
   const handleOpenPricingModal = () => {
     setPricingDrafts(modelPricingRows.map(modelPricingDraftFromRow));
     setPricingError("");
+    setPricingIssue(null);
     setPricingModalOpen(true);
   };
 
@@ -2612,6 +2598,8 @@ export function useCodexApiServicePageController() {
     field: ModelPricingDraftField,
     value: string,
   ) => {
+    setPricingIssue(null);
+    setPricingError("");
     setPricingDrafts((current) =>
       current.map((item) =>
         item.modelId === modelId ? updateModelPricingDraft(item, field, value) : item,
@@ -2623,6 +2611,8 @@ export function useCodexApiServicePageController() {
     const preset = state?.modelPricingPresets.find(
       (item) => item.modelId.toLowerCase() === modelId.toLowerCase(),
     );
+    setPricingIssue(null);
+    setPricingError("");
     setPricingDrafts((current) =>
       current.map((item) =>
         item.modelId === modelId
@@ -2672,6 +2662,7 @@ export function useCodexApiServicePageController() {
   };
 
   const handleSaveModelPricings = async () => {
+    setPricingIssue(null);
     setPricingError("");
     if (pricingRepriceActive) {
       setPricingError(
@@ -2806,31 +2797,26 @@ export function useCodexApiServicePageController() {
           !Number.isFinite(longContextThresholdTokens)
         : longContextThresholdTokens != null &&
           !Number.isFinite(longContextThresholdTokens);
-      const inputInvalid = input === null || !Number.isFinite(input);
-      const cachedInvalid = cached !== null && !Number.isFinite(cached);
-      const outputInvalid = output === null || !Number.isFinite(output);
-      const tierInvalid =
-        longSpeedRates.some((rate) => rate !== null && !Number.isFinite(rate)) ||
-        (standardLongInput !== null && !Number.isFinite(standardLongInput)) ||
-        (standardLongOutput !== null &&
-          !Number.isFinite(standardLongOutput)) ||
-        (standardLongCached !== null && !Number.isFinite(standardLongCached)) ||
-        (priorityInput !== null && !Number.isFinite(priorityInput)) ||
-        (priorityOutput !== null && !Number.isFinite(priorityOutput)) ||
-        (priorityCached !== null && !Number.isFinite(priorityCached));
-      if (
-        tokenInvalid ||
-        inputInvalid ||
-        cachedInvalid ||
-        outputInvalid ||
-        tierInvalid
-      ) {
-        setPricingError(
-          t(
-            "codex.apiService.models.pricingInvalid",
-            "价格必须是大于或等于 0 的数字，Token 阈值必须是正整数",
-          ),
-        );
+      // Optional fields parse to null when left blank, NaN for invalid input.
+      const invalidRate = ([
+        ["cachedInputUsdPerMillion", cached],
+        ["standardLongInputUsdPerMillion", standardLongInput],
+        ["standardLongCachedInputUsdPerMillion", standardLongCached],
+        ["standardLongOutputUsdPerMillion", standardLongOutput],
+        ["priorityInputUsdPerMillion", priorityInput],
+        ["priorityCachedInputUsdPerMillion", priorityCached],
+        ["priorityOutputUsdPerMillion", priorityOutput],
+        ["fastLongInput", fastLongOverride.input],
+        ["fastLongCachedInput", fastLongOverride.cachedInput],
+        ["fastLongOutput", fastLongOverride.output],
+        ["ultrafastLongInput", ultrafastLongOverride.input],
+        ["ultrafastLongCachedInput", ultrafastLongOverride.cachedInput],
+        ["ultrafastLongOutput", ultrafastLongOverride.output],
+      ] as const).find(([, rate]) => rate !== null && !Number.isFinite(rate))?.[0];
+      const field = !Number.isFinite(input) ? "inputUsdPerMillion" : !Number.isFinite(output) ? "outputUsdPerMillion"
+        : tokenInvalid ? "longContextThresholdTokens" : invalidRate;
+      if (field) {
+        setPricingIssue({ modelId: draft.modelId, field });
         return;
       }
       const allZero =
@@ -3007,6 +2993,7 @@ export function useCodexApiServicePageController() {
               sessionIdentityMappingEnabled: sessionIdentityMappingEnabledDraft,
               sessionAffinity: sessionAffinityDraft,
               sessionAffinityTtlMs: sessionAffinityTtlSeconds * 1000,
+              chatClientToolSearch: chatClientToolSearchDraft,
               responsesWebsocketsEnabled: responsesWebsocketsEnabledDraft,
               switchNoticeMode: switchNoticeModeDraft,
               maxRetryCredentials,
@@ -3499,38 +3486,9 @@ export function useCodexApiServicePageController() {
     }
     return options;
   }, [codexInstances, t]);
-  const serviceTabs: Array<{
-    key: ServiceTab;
-    label: string;
-    icon: ReactNode;
-  }> = [
-    {
-      key: "overview",
-      label: t("codex.apiService.tabs.overview", "服务总览"),
-      icon: <CodexIcon className="tab-icon" />,
-    },
-    {
-      key: "keys",
-      label: t("codex.apiService.tabs.keys", "客户端 Key"),
-      icon: <KeyRound className="tab-icon" />,
-    },
-    {
-      key: "accounts",
-      label: t("codex.apiService.tabs.accounts", "账号池"),
-      icon: <Users className="tab-icon" />,
-    },
-    {
-      key: "models",
-      label: t("codex.apiService.tabs.models", "模型与能力"),
-      icon: <Image className="tab-icon" />,
-    },
-    {
-      key: "logs",
-      label: t("codex.apiService.tabs.logs", "统计与日志"),
-      icon: <Activity className="tab-icon" />,
-    },
-  ];
+  const serviceTabs = serviceTabRegistry(t);
   const statsLogTabs: Array<{ key: StatsLogTab; label: string }> = [
+    ...([{ key: 'usage' as const, label: t('codex.apiService.usage.title') }]),
     { key: "logs", label: t("codex.localAccess.requestLogTitle", "请求日志") },
     {
       key: "accounts",
@@ -3642,6 +3600,16 @@ export function useCodexApiServicePageController() {
     setRequestLogErrorQuery("");
   };
 
+  function openRequestOutcome(status: RequestLogStatusFilter) {
+    clearRequestLogFilters();
+    setRequestLogStatusFilter(status);
+    setRequestLogResult(null);
+    setRequestLogPage(1);
+    setStatsLogTab('logs');
+    setActiveTab('logs');
+    setRequestLogRefreshNonce(value => value + 1);
+  }
+
   const openHighTokenRequests = (scope?: { ids: string[]; name: string }) => {
     clearRequestLogFilters();
     setRequestLogAccountScope(scope ?? null);
@@ -3705,6 +3673,7 @@ export function useCodexApiServicePageController() {
     busy,
     cleanRequestLogErrorDetail,
     clearRequestLogFilters,
+    openRequestOutcome,
     clearTestChat,
     clientBaseUrlHost,
     clientBaseUrlHostOptions,
@@ -3722,7 +3691,6 @@ export function useCodexApiServicePageController() {
     excludedModelsText,
     expandedApiKeyPolicyIds,
     fillDeepSeekAccountModelMappings,
-    formatAccountTokenUsage,
     formatInputTextCoverage,
     formatCompactNumber,
     formatDateTime,
@@ -3809,6 +3777,7 @@ export function useCodexApiServicePageController() {
     portKilling,
     pricingDrafts,
     pricingError,
+    pricingIssue,
     pricingModalOpen,
     manualRepriceRunning,
     pricingRepriceActive,
@@ -3852,6 +3821,7 @@ export function useCodexApiServicePageController() {
     resetPricingDraft,
     resolveClientInstanceLabel,
     responsesWebsocketsEnabledDraft,
+    chatClientToolSearchDraft, setChatClientToolSearchDraft,
     routingOptions,
     routingSaving,
     routingStrategy,

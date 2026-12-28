@@ -499,8 +499,8 @@ fn mixed_route_upstream_models(
 /// 该清单只在实例运行时临时写入 profile 的模型目录，与用户是否开启「模型管理」无关，
 /// 因此不会持久改变用户的模型目录设置。
 fn mixed_model_catalog_definitions(
-    routing: &CodexInstanceModelRouting,
-) -> Result<Vec<(String, String)>, String> {
+    routing: &CodexLocalAccessModelRouting,
+) -> Vec<(String, String)> {
     let mut definitions: Vec<(String, String)> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
 
@@ -538,21 +538,11 @@ fn mixed_model_catalog_definitions(
         }
     }
 
-    for route in routing.routes.iter().filter(|route| route.enabled) {
-        let namespace = route.namespace.trim();
-        if namespace.is_empty() {
-            continue;
-        }
-        let Some(account) = codex_account::load_account(route.provider_account_id.trim()) else {
-            continue;
-        };
-        let provider_gateway = provider_gateway_for_account(&account)?;
-        let upstream_models = mixed_route_upstream_models(
-            &provider_gateway.upstream_models,
-            route.selected_models.as_deref(),
-            route.extra_models.as_deref(),
-        );
-        for upstream in upstream_models {
+    // Use the same selected models as the running gateway. A second account
+    // discovery here could race a refresh or reintroduce a deselected model.
+    for route in &routing.routes {
+        let namespace = &route.namespace;
+        for upstream in &route.provider_gateway.upstream_models {
             let upstream = upstream.trim();
             if upstream.is_empty() {
                 continue;
@@ -564,7 +554,7 @@ fn mixed_model_catalog_definitions(
         }
     }
 
-    Ok(definitions)
+    definitions
 }
 
 fn provider_gateway_models_for_account(account: &CodexAccount) -> Vec<String> {
@@ -849,6 +839,9 @@ pub(crate) fn build_provider_model_catalog_json(
             let Some(object) = model.as_object_mut() else {
                 continue;
             };
+            if !slug.eq_ignore_ascii_case(&slot.upstream_model) {
+                codex_protocol::apply_routed_gpt_instructions(object, &slot.upstream_model);
+            }
             // The shell identifies the route. Only a known upstream can supply
             // reasoning levels and their matching default for the picker.
             if let Some(template) = codex_protocol::known_codex_model_template(&slot.upstream_model)
@@ -978,6 +971,7 @@ pub(crate) fn decorate_catalog_context_windows(
     slots: &[ProviderGatewayModelSlot],
     explicit: &HashMap<String, i64>,
     default_window: Option<i64>,
+    account: Option<&CodexAccount>,
 ) -> Result<String, String> {
     let mut catalog: Value =
         serde_json::from_str(catalog_json).map_err(|e| format!("解析模型目录失败: {}", e))?;
@@ -998,6 +992,10 @@ pub(crate) fn decorate_catalog_context_windows(
         let slot = slots
             .iter()
             .find(|slot| slot.client_model.eq_ignore_ascii_case(&slug));
+        if let Some(account) = account {
+            let upstream = slot.map_or(slug.as_str(), |slot| slot.upstream_model.as_str());
+            apply_catalog_audio_input(model, codex_account::provider_audio_input(account, upstream));
+        }
         let window = if let Some(slot) = slot {
             lookup_explicit_catalog_context_window(slot, explicit).or_else(|| {
                 if should_keep_official_catalog_window(slot) {
@@ -1048,6 +1046,7 @@ pub(crate) fn decorate_account_catalog_context_windows(
         slots,
         &account.api_model_context_windows,
         default_window,
+        Some(account),
     )
 }
 
@@ -1096,7 +1095,9 @@ pub(crate) fn build_official_template_mapped_catalog_json(
     let mut missing = Vec::new();
     for slot in slots {
         let key = slot.upstream_model.trim().to_ascii_lowercase();
-        if let Some(template) = templates.get(&key) {
+        if let Some(template) = templates.get(&key).or_else(|| {
+            codex_protocol::routed_gpt_id(&key).and_then(|upstream| templates.get(upstream))
+        }) {
             let mut entry = template.clone();
             if let Some(object) = entry.as_object_mut() {
                 object.insert("slug".to_string(), Value::String(slot.client_model.clone()));
@@ -1186,68 +1187,7 @@ fn apply_provider_gateway_model_slots(
     collection.suppress_oauth_model_alias = true;
 }
 
-pub(crate) fn provider_gateway_wire_api_for_account(account: &CodexAccount) -> String {
-    if account.auth_mode != CodexAuthMode::Apikey {
-        return "responses".to_string();
-    }
-    if let Some(wire_api) = account
-        .api_wire_api
-        .as_deref()
-        .map(|value| value.trim().to_ascii_lowercase())
-        .filter(|value| matches!(value.as_str(), "responses" | "chat_completions" | "anthropic"))
-    {
-        return wire_api;
-    }
-    let base_url = account
-        .api_base_url
-        .as_deref()
-        .unwrap_or(DEFAULT_OPENAI_RESPONSES_BASE_URL)
-        .trim()
-        .to_ascii_lowercase();
-    if base_url.contains("/chat/completions") {
-        return "chat_completions".to_string();
-    }
-    let host = Url::parse(&base_url)
-        .ok()
-        .and_then(|url| url.host_str().map(|host| host.to_ascii_lowercase()))
-        .unwrap_or_default();
-    let chat_hosts = [
-        "api.deepseek.com",
-        "api.moonshot.cn",
-        "api.siliconflow.cn",
-        "api.siliconflow.com",
-        "open.bigmodel.cn",
-        "api.z.ai",
-        "volces.com",
-        "bytepluses.com",
-        "qianfan.baidubce.com",
-        "dashscope.aliyuncs.com",
-        "api.stepfun.com",
-        "api.stepfun.ai",
-        "modelscope.cn",
-        "api.longcat.chat",
-        "api.mini-max.chat",
-        "api.tbox.cn",
-        "api.mimo.dev",
-        "api.xiaomimimo.com",
-        "token-plan-cn.xiaomimimo.com",
-        "api.novita.ai",
-        "integrate.api.nvidia.com",
-        "runapi.co",
-        "www.relaxycode.com",
-        "cp.compshare.cn",
-        "api.lemondata.cc",
-        "e-flowcode.cc",
-        "cc-api.pipellm.ai",
-        "openrouter.ai",
-        "api.therouter.ai",
-    ];
-    if chat_hosts.iter().any(|pattern| host.contains(pattern)) {
-        "chat_completions".to_string()
-    } else {
-        "responses".to_string()
-    }
-}
+pub(crate) use crate::modules::codex_client_policy::provider_gateway_wire_api_for_account;
 
 /// 官方 DeepSeek 账号判定与账号模块保持一致：只看地址（第三方中转不算官方）。
 fn is_official_deepseek_account(account: &CodexAccount) -> bool {
@@ -1646,8 +1586,13 @@ fn apply_provider_gateway_template_settings(
     collection.max_retry_credentials = template.max_retry_credentials;
     collection.max_retry_interval_ms = template.max_retry_interval_ms;
     collection.max_account_concurrency = template.max_account_concurrency;
-    collection.account_concurrency_limits = template.account_concurrency_limits.clone();
-    prune_account_concurrency_limits(collection);
+    // Dormant shared-pool preferences do not configure independent profiles.
+    let shared_members: HashSet<_> = template.account_ids.iter().collect();
+    collection.account_concurrency_limits = collection.account_ids.iter()
+        .filter(|id| shared_members.contains(*id))
+        .filter_map(|id| template.account_concurrency_limits.get(id).map(|limit| (id.clone(), *limit)))
+        .collect();
+    normalize_account_concurrency_limits(collection);
     collection.account_concurrency_default_migrated = template.account_concurrency_default_migrated;
     collection.account_concurrency_wait_ms = template.account_concurrency_wait_ms;
     collection.timeouts = template.timeouts.clone();
@@ -1816,10 +1761,17 @@ pub fn validate_mixed_model_routing_config(
     if enabled_count == 0 {
         return Err("混合模型路由至少需要一个已启用的 API 路由".to_string());
     }
+    let mut catalog = routing.catalog.clone();
+    if let Some(edits) = &mut catalog {
+        edits.models = codex_account::normalize_experimental_model_definitions(std::mem::take(
+            &mut edits.models,
+        ))?;
+    }
     Ok(CodexInstanceModelRouting {
         enabled: true,
         version: 1,
         routes: normalized_routes,
+        catalog,
     })
 }
 
@@ -2591,7 +2543,7 @@ fn render_provider_gateway_model_catalog(
     };
     let default_window = read_file_model_context_window(&profile_config_path(profile_dir));
     let Some(account) = account else {
-        return decorate_catalog_context_windows(&raw, slots, &HashMap::new(), default_window);
+        return decorate_catalog_context_windows(&raw, slots, &HashMap::new(), default_window, None);
     };
     let catalog = decorate_account_catalog_context_windows(&raw, slots, account, default_window)?;
     if !account.is_api_key_auth() || native_is_chatgpt_plan_account(account)
@@ -2607,12 +2559,21 @@ fn render_provider_gateway_model_catalog(
         let Some(slug) = model["slug"].as_str() else { continue };
         let upstream = slots.iter().find(|slot| slot.client_model.eq_ignore_ascii_case(slug))
             .map_or(slug, |slot| slot.upstream_model.as_str());
-        if let Some(flag) = provider_tool_search(
+        let declared = (provider_gateway_wire_api_for_account(account) == "responses")
+            .then_some(account.api_responses_tools.as_deref()).flatten();
+        let code_mode = declared == Some("code_mode_only")
+            && codex_protocol::known_codex_model_template(upstream)
+                .is_some_and(|t| t["tool_mode"] == "code_mode_only");
+        if let Some(flag) = matches!(declared, Some("search" | "code_mode_only")).then_some(true)
+            .or_else(|| provider_tool_search(
             account.api_base_url.as_deref().unwrap_or_default(),
             account.openai_api_key.as_deref().unwrap_or_default(),
             account.api_wire_api.as_deref().unwrap_or("responses"), upstream,
-        ) {
+        )) {
             model["supports_search_tool"] = json!(flag);
+        }
+        if code_mode {
+            model["tool_mode"] = json!("code_mode_only");
         }
     }
     serde_json::to_string_pretty(&catalog).map_err(|error| format!("序列化模型目录失败: {error}"))
@@ -3002,8 +2963,6 @@ fn provider_gateway_sidecar_parent_pid(persistent_after_host_exit: bool) -> u32 
         std::process::id()
     }
 }
-
-
 
 async fn stop_spawned_provider_gateway_sidecar(
     mut child: Child,
@@ -3647,7 +3606,7 @@ mod provider_catalog_reasoning_tests {
             let slots = [slot(client, upstream)];
             let raw = build_provider_model_catalog_json(&slots).unwrap();
             let text =
-                decorate_catalog_context_windows(&raw, &slots, &HashMap::new(), None).unwrap();
+                decorate_catalog_context_windows(&raw, &slots, &HashMap::new(), None, None).unwrap();
             let catalog: Value = serde_json::from_str(&text).unwrap();
             let row = &catalog["models"][0];
             assert_eq!(row["slug"], client);
@@ -3677,7 +3636,7 @@ mod provider_catalog_reasoning_tests {
             ),
         ] {
             let text =
-                decorate_catalog_context_windows(&raw, &slots, &explicit, Some(160_000)).unwrap();
+                decorate_catalog_context_windows(&raw, &slots, &explicit, Some(160_000), None).unwrap();
             let catalog: Value = serde_json::from_str(&text).unwrap();
             assert_eq!(catalog["models"][0]["context_window"], expected);
             assert_eq!(
@@ -3686,7 +3645,7 @@ mod provider_catalog_reasoning_tests {
             );
         }
         let old =
-            decorate_catalog_context_windows(&raw, &slots, &HashMap::new(), Some(128_000)).unwrap();
+            decorate_catalog_context_windows(&raw, &slots, &HashMap::new(), Some(128_000), None).unwrap();
         let cache = profile.path().join(CODEX_MODEL_CACHE_FILE);
         std::fs::write(&cache, &old).unwrap();
         std::fs::write(&path, old).unwrap();
@@ -3760,6 +3719,26 @@ mod provider_catalog_reasoning_tests {
                 assert_eq!(entry["supports_search_tool"], search);
             }
         }
+        account.api_wire_api = Some("responses".into());
+        key.provider_gateway.as_mut().unwrap().wire_api = Some("responses".into());
+        for (setting, supports_search, mode) in [
+            (None, false, "direct"),
+            (Some("search"), true, "direct"),
+            (Some("code_mode_only"), true, "code_mode_only"),
+            (None, false, "direct"),
+        ] {
+            account.api_responses_tools = setting.map(str::to_owned);
+            let disk: Value = serde_json::from_str(
+                &render_provider_gateway_model_catalog(profile.path(), &slots, None, Some(&account)).unwrap()
+            ).unwrap();
+            let live = native_catalog(&pool, Some(&key), std::slice::from_ref(&account)).unwrap();
+            for catalog in [&disk, &live] {
+                let row = catalog["models"].as_array().unwrap().iter()
+                    .find(|row| row["slug"] == slots[0].client_model).unwrap();
+                assert_eq!(row["supports_search_tool"], supports_search);
+                assert_eq!(row["tool_mode"], mode);
+            }
+        }
     }
 
     #[test]
@@ -3786,6 +3765,27 @@ mod provider_catalog_reasoning_tests {
                 assert_eq!(model[field], original["models"][0][field], "{field}");
             }
             assert_eq!(catalog["models"][1], original["models"][1]);
+        }
+    }
+
+    #[test]
+    fn namespaced_gpt_uses_upstream_instructions_without_changing_the_wire_id() {
+        let upstream = "渠道/gpt-6.3-astra";
+        let astra = codex_protocol::known_codex_model_template(ASTRA).unwrap();
+        let slot = allocate_provider_model_slots(&[upstream.into()]).remove(0);
+        assert_eq!(slot.upstream_model, upstream);
+        for client in [upstream, slot.client_model.as_str()] {
+            let catalog = render(client, upstream);
+            let row = &catalog["models"][0];
+            assert_eq!(row["slug"], client);
+            assert_eq!(row["display_name"], upstream);
+            for field in ["base_instructions", "model_messages"] {
+                assert!(row.get(field) == astra.get(field), "wrong {field} for {client}");
+            }
+        }
+        for other in ["vendor/gpt-6.3-astra-preview", "vendor/nested/gpt-6.3-astra"] {
+            let row = render(other, other);
+            assert!(row["models"][0]["model_messages"] != astra["model_messages"]);
         }
     }
 

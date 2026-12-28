@@ -3,3 +3,11 @@
 /src/assets/icons/*.svg text eol=lf
 /resources/codex/LICENSE.CLIProxyAPI text eol=lf
 /resources/licenses/*.txt text eol=lf
+*.sh text eol=lf
+
+# These files are stored with CRLF. Keep checking spaces and tabs before CR.
+src/pages/SettingsGeneralPanel.tsx whitespace=cr-at-eol
+src/pages/SettingsPage.tsx whitespace=cr-at-eol
+src/pages/SettingsPageView.tsx whitespace=cr-at-eol
+src/pages/settings/SettingsAppearancePanel.tsx whitespace=cr-at-eol
+src/pages/settings/SettingsPlatformsPanel.tsx whitespace=cr-at-eol

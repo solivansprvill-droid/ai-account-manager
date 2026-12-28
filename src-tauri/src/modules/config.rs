@@ -11,6 +11,9 @@ use std::sync::{Mutex, OnceLock, RwLock};
 mod antigravity_launch_preferences;
 pub use antigravity_launch_preferences::{AntigravityDesktopLayout, AntigravityDesktopPermission};
 
+#[path = "codex_prediction_policy.rs"]
+pub(crate) mod prediction;
+
 pub(crate) fn deserialize_enum_or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -93,6 +96,32 @@ pub struct PlatformProxyConfig {
 pub(crate) const PLATFORM_PROXY_IDS: [&str; 7] = [
     "codex", "antigravity", "claude", "cursor", "windsurf", "kiro", "zed",
 ];
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CodexSwitchCriterion {
+    Plan,
+    Expiry,
+    Remaining,
+    ResetCredit,
+}
+
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CodexResetCreditPreference {
+    #[default]
+    WithCreditFirst,
+    WithoutCreditFirst,
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct CodexSwitchOrder {
+    pub rules: Vec<CodexSwitchCriterion>,
+    pub plans: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset_credit_preference: Option<CodexResetCreditPreference>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserConfig {
@@ -178,6 +207,8 @@ pub struct UserConfig {
     /// 本地 API 模式下的原生下一步预测；额外消耗供应商额度，默认开启。
     #[serde(default = "default_codex_app_native_predictions_enabled")]
     pub codex_app_native_predictions_enabled: bool,
+    #[serde(default)]
+    pub(crate) codex_pool_predictions: prediction::Policy,
     /// 旧配置首次升级后开启预测，之后保留用户偏好。
     #[serde(default)]
     pub(crate) codex_app_native_predictions_default_on_migrated: bool,
@@ -226,6 +257,8 @@ pub struct UserConfig {
     /// WorkBuddy 自动刷新间隔（分钟），-1 表示禁用
     #[serde(default = "default_workbuddy_auto_refresh")]
     pub workbuddy_auto_refresh_minutes: i32,
+    #[serde(default = "default_workbuddy_auto_refresh")]
+    pub workbuddy_ai_auto_refresh_minutes: i32,
     /// MiniMax Code 自动刷新间隔（分钟），-1 表示禁用
     #[serde(default = "default_minimax_code_auto_refresh")]
     pub minimax_code_auto_refresh_minutes: i32,
@@ -573,6 +606,9 @@ pub struct UserConfig {
     /// Antigravity 切号是否启用“本地落盘 + 扩展无感”且不重启
     #[serde(default = "default_antigravity_dual_switch_no_restart_enabled")]
     pub antigravity_dual_switch_no_restart_enabled: bool,
+    /// Antigravity 与 agy-powertools 自动双向同步开关
+    #[serde(default = "default_antigravity_powertools_auto_sync")]
+    pub antigravity_powertools_auto_sync: bool,
     /// 是否启用自动切号
     #[serde(default = "default_auto_switch_enabled")]
     pub auto_switch_enabled: bool,
@@ -623,6 +659,8 @@ pub struct UserConfig {
     /// 仅在自动重启桌面实例时，允许中断并恢复运行中的回合。
     #[serde(default)]
     pub codex_auto_switch_while_running: bool,
+    #[serde(default)]
+    pub codex_auto_switch_order: CodexSwitchOrder,
     /// Codex 短周期自动切号阈值；缺少时长时用于 primary_window（百分比）
     #[serde(default = "default_codex_auto_switch_primary_threshold")]
     pub codex_auto_switch_primary_threshold: i32,
@@ -743,9 +781,13 @@ pub struct UserConfig {
     /// 是否启用 WorkBuddy 配额预警通知
     #[serde(default = "default_workbuddy_quota_alert_enabled")]
     pub workbuddy_quota_alert_enabled: bool,
+    #[serde(default = "default_workbuddy_quota_alert_enabled")]
+    pub workbuddy_ai_quota_alert_enabled: bool,
     /// WorkBuddy 配额预警阈值（百分比）
     #[serde(default = "default_workbuddy_quota_alert_threshold")]
     pub workbuddy_quota_alert_threshold: i32,
+    #[serde(default = "default_workbuddy_quota_alert_threshold")]
+    pub workbuddy_ai_quota_alert_threshold: i32,
     /// 是否启用 MiniMax Code 配额预警通知
     #[serde(default = "default_minimax_code_quota_alert_enabled")]
     pub minimax_code_quota_alert_enabled: bool,
@@ -1300,6 +1342,9 @@ fn default_top_right_ad_visible() -> bool {
 fn default_antigravity_dual_switch_no_restart_enabled() -> bool {
     false
 }
+fn default_antigravity_powertools_auto_sync() -> bool {
+    false
+}
 fn default_auto_switch_enabled() -> bool {
     false
 }
@@ -1485,6 +1530,7 @@ impl Default for UserConfig {
             codex_app_ui_injection_enabled: default_codex_app_ui_injection_enabled(),
             codex_app_api_quota_compat_enabled: default_codex_app_enhancements_enabled(),
             codex_app_native_predictions_enabled: default_codex_app_native_predictions_enabled(),
+            codex_pool_predictions: Default::default(),
             codex_app_native_predictions_default_on_migrated: true,
             codex_wsl_config_dir: default_codex_wsl_config_dir(),
             gemini_desktop_auto_refresh_minutes: default_gemini_desktop_auto_refresh(),
@@ -1502,6 +1548,7 @@ impl Default for UserConfig {
             codebuddy_auto_refresh_minutes: default_codebuddy_auto_refresh(),
             codebuddy_cn_auto_refresh_minutes: default_codebuddy_cn_auto_refresh(),
             workbuddy_auto_refresh_minutes: default_workbuddy_auto_refresh(),
+            workbuddy_ai_auto_refresh_minutes: default_workbuddy_auto_refresh(),
             minimax_code_auto_refresh_minutes: default_minimax_code_auto_refresh(),
             qoder_auto_refresh_minutes: default_qoder_auto_refresh(),
             qoder_cn_auto_refresh_minutes: default_qoder_auto_refresh(),
@@ -1634,6 +1681,7 @@ impl Default for UserConfig {
             top_right_ad_visible: default_top_right_ad_visible(),
             antigravity_dual_switch_no_restart_enabled:
                 default_antigravity_dual_switch_no_restart_enabled(),
+            antigravity_powertools_auto_sync: default_antigravity_powertools_auto_sync(),
             auto_switch_enabled: default_auto_switch_enabled(),
             auto_switch_weekly_reset_first: false,
             auto_switch_threshold: default_auto_switch_threshold(),
@@ -1652,6 +1700,7 @@ impl Default for UserConfig {
             auto_switch_selected_account_ids: default_auto_switch_selected_account_ids(),
             codex_auto_switch_enabled: default_codex_auto_switch_enabled(),
             codex_auto_switch_while_running: false,
+            codex_auto_switch_order: CodexSwitchOrder::default(),
             codex_auto_switch_primary_threshold: default_codex_auto_switch_primary_threshold(),
             codex_auto_switch_secondary_threshold: default_codex_auto_switch_secondary_threshold(),
             codex_auto_switch_account_scope_mode: default_codex_auto_switch_account_scope_mode(),
@@ -1695,7 +1744,9 @@ impl Default for UserConfig {
             trae_solo_cn_quota_alert_enabled: default_trae_quota_alert_enabled(),
             trae_solo_cn_quota_alert_threshold: default_trae_quota_alert_threshold(),
             workbuddy_quota_alert_enabled: default_workbuddy_quota_alert_enabled(),
+            workbuddy_ai_quota_alert_enabled: default_workbuddy_quota_alert_enabled(),
             workbuddy_quota_alert_threshold: default_workbuddy_quota_alert_threshold(),
+            workbuddy_ai_quota_alert_threshold: default_workbuddy_quota_alert_threshold(),
             minimax_code_quota_alert_enabled: default_minimax_code_quota_alert_enabled(),
             minimax_code_quota_alert_threshold: default_minimax_code_quota_alert_threshold(),
         }
@@ -3003,10 +3054,52 @@ pub fn init_server_status(actual_port: u16, auth_token: String) -> Result<(), St
         automation_version: super::automation_protocol::VERSION,
         automation_switch_targets: vec![super::automation_protocol::CODEBUDDY_CN_CLI_TARGET.into()],
         automation_query_targets: vec![super::automation_protocol::CODEBUDDY_CN_CLI_TARGET.into()],
-        automation_features: vec![super::automation_protocol::CLIENT_ACTIONS_FEATURE.into()],
+        automation_features: vec![
+            super::automation_protocol::CLIENT_ACTIONS_FEATURE.into(),
+            super::automation_protocol::PELICAN_TESTS_FEATURE.into(),
+            super::automation_protocol::PELICAN_FINGERPRINT_FEATURE.into(),
+            super::automation_protocol::CODEX_ACCOUNT_ORGANIZATION_FEATURE.into(),
+        ],
     };
 
     save_server_status(&status)?;
 
     Ok(())
+}
+
+/// 清理服务状态（WebSocket 服务禁用或停止时调用）
+pub fn clear_server_status() -> Result<(), String> {
+    if let Ok(mut state) = get_runtime_state().write() {
+        state.actual_port = None;
+    }
+
+    let status_path = get_server_status_path()?;
+    clear_server_status_file(&status_path)
+}
+
+fn clear_server_status_file(status_path: &std::path::Path) -> Result<(), String> {
+    match fs::remove_file(status_path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("清理服务状态文件失败: {}", e)),
+    }
+}
+
+#[cfg(test)]
+mod server_status_tests {
+    use super::clear_server_status_file;
+
+    #[test]
+    fn clear_server_status_file_removes_stale_file_and_ignores_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("server.json");
+        std::fs::write(&path, r#"{"ws_port":19528}"#).unwrap();
+        assert!(path.exists());
+
+        clear_server_status_file(&path).unwrap();
+        assert!(!path.exists());
+
+        // Missing file is a no-op
+        clear_server_status_file(&path).unwrap();
+    }
 }

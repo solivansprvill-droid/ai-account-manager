@@ -365,7 +365,14 @@ pub fn diagnostics_capture_event(event: modules::diagnostics::DiagnosticsClientE
 
 /// 获取通用设置配置
 #[tauri::command]
-pub fn get_general_config(app: tauri::AppHandle) -> Result<GeneralConfig, String> {
+pub async fn get_general_config(app: tauri::AppHandle) -> Result<GeneralConfig, String> {
+    // The OS login-item query can block. Do not run it on the WebView thread.
+    tokio::task::spawn_blocking(move || read_general_config(app))
+        .await
+        .map_err(|error| format!("General settings task failed: {error}"))?
+}
+
+fn read_general_config(app: tauri::AppHandle) -> Result<GeneralConfig, String> {
     let started = Instant::now();
     let user_config = config::get_user_config();
     let app_auto_launch_enabled =
@@ -413,6 +420,7 @@ pub fn get_general_config(app: tauri::AppHandle) -> Result<GeneralConfig, String
         codebuddy_auto_refresh_minutes: user_config.codebuddy_auto_refresh_minutes,
         codebuddy_cn_auto_refresh_minutes: user_config.codebuddy_cn_auto_refresh_minutes,
         workbuddy_auto_refresh_minutes: user_config.workbuddy_auto_refresh_minutes,
+        workbuddy_ai_auto_refresh_minutes: user_config.workbuddy_ai_auto_refresh_minutes,
         minimax_code_auto_refresh_minutes: user_config.minimax_code_auto_refresh_minutes,
         qoder_auto_refresh_minutes: user_config.qoder_auto_refresh_minutes,
         qoder_cn_auto_refresh_minutes: user_config.qoder_cn_auto_refresh_minutes,
@@ -565,6 +573,7 @@ pub fn get_general_config(app: tauri::AppHandle) -> Result<GeneralConfig, String
         top_right_ad_visible: user_config.top_right_ad_visible,
         antigravity_dual_switch_no_restart_enabled: user_config
             .antigravity_dual_switch_no_restart_enabled,
+        antigravity_powertools_auto_sync: user_config.antigravity_powertools_auto_sync,
         auto_switch_enabled: user_config.auto_switch_enabled,
         auto_switch_weekly_reset_first: user_config.auto_switch_weekly_reset_first,
         auto_switch_threshold: user_config.auto_switch_threshold,
@@ -583,6 +592,7 @@ pub fn get_general_config(app: tauri::AppHandle) -> Result<GeneralConfig, String
         auto_switch_selected_account_ids: user_config.auto_switch_selected_account_ids,
         codex_auto_switch_enabled: user_config.codex_auto_switch_enabled,
         codex_auto_switch_while_running: user_config.codex_auto_switch_while_running,
+        codex_auto_switch_order: user_config.codex_auto_switch_order,
         codex_auto_switch_primary_threshold: user_config.codex_auto_switch_primary_threshold,
         codex_auto_switch_secondary_threshold: user_config.codex_auto_switch_secondary_threshold,
         codex_auto_switch_account_scope_mode: user_config.codex_auto_switch_account_scope_mode,
@@ -625,7 +635,9 @@ pub fn get_general_config(app: tauri::AppHandle) -> Result<GeneralConfig, String
         trae_solo_cn_quota_alert_enabled: user_config.trae_solo_cn_quota_alert_enabled,
         trae_solo_cn_quota_alert_threshold: user_config.trae_solo_cn_quota_alert_threshold,
         workbuddy_quota_alert_enabled: user_config.workbuddy_quota_alert_enabled,
+        workbuddy_ai_quota_alert_enabled: user_config.workbuddy_ai_quota_alert_enabled,
         workbuddy_quota_alert_threshold: user_config.workbuddy_quota_alert_threshold,
+        workbuddy_ai_quota_alert_threshold: user_config.workbuddy_ai_quota_alert_threshold,
         minimax_code_quota_alert_enabled: user_config.minimax_code_quota_alert_enabled,
         minimax_code_quota_alert_threshold: user_config.minimax_code_quota_alert_threshold,
     };
@@ -696,6 +708,7 @@ pub fn patch_general_config(
     let mut t3code_injection_changed = false;
     let mut token_keeper_enabled_changed = false;
     let mut auto_import_from_local_enabled_changed = false;
+    let mut antigravity_powertools_auto_sync_changed = false;
     let mut floating_always_on_top_changed = false;
     let mut tray_visibility_changed = false;
     #[cfg(target_os = "macos")]
@@ -708,6 +721,7 @@ pub fn patch_general_config(
         let previous_t3code_injection_enabled = current.t3code_app_ui_injection_enabled;
         let previous_token_keeper_enabled = current.token_keeper_enabled;
         let previous_auto_import_from_local_enabled = current.auto_import_from_local_enabled;
+        let previous_powertools_auto_sync = current.antigravity_powertools_auto_sync;
         let previous_floating_always_on_top = current.floating_card_always_on_top;
         let previous_show_tray_icon = current.show_tray_icon;
         #[cfg(target_os = "macos")]
@@ -731,6 +745,8 @@ pub fn patch_general_config(
             previous_token_keeper_enabled != current.token_keeper_enabled;
         auto_import_from_local_enabled_changed =
             previous_auto_import_from_local_enabled != current.auto_import_from_local_enabled;
+        antigravity_powertools_auto_sync_changed =
+            previous_powertools_auto_sync != current.antigravity_powertools_auto_sync;
         floating_always_on_top_changed =
             previous_floating_always_on_top != current.floating_card_always_on_top;
         tray_visibility_changed = previous_show_tray_icon != current.show_tray_icon;
@@ -782,6 +798,10 @@ pub fn patch_general_config(
         modules::auto_local_import::notify_config_changed(
             new_config.auto_import_from_local_enabled,
         );
+    }
+
+    if antigravity_powertools_auto_sync_changed {
+        modules::auto_local_import::wake_powertools_sync();
     }
 
     if floating_always_on_top_changed {

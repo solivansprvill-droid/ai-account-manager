@@ -130,6 +130,7 @@ pub struct GeneralConfig {
     pub codebuddy_cn_auto_refresh_minutes: i32,
     /// WorkBuddy 自动刷新间隔（分钟），-1 表示禁用
     pub workbuddy_auto_refresh_minutes: i32,
+    pub workbuddy_ai_auto_refresh_minutes: i32,
     /// MiniMax Code 自动刷新间隔（分钟），-1 表示禁用
     pub minimax_code_auto_refresh_minutes: i32,
     /// Qoder 自动刷新间隔（分钟），-1 表示禁用
@@ -296,6 +297,8 @@ pub struct GeneralConfig {
     pub top_right_ad_visible: bool,
     /// Antigravity 切号是否启用“本地落盘 + 扩展无感”且不重启
     pub antigravity_dual_switch_no_restart_enabled: bool,
+    /// Antigravity 与 agy-powertools 自动双向同步开关
+    pub antigravity_powertools_auto_sync: bool,
     /// 是否启用自动切号
     pub auto_switch_enabled: bool,
     #[serde(default)]
@@ -327,6 +330,8 @@ pub struct GeneralConfig {
     /// 是否启用 Codex 自动切号
     pub codex_auto_switch_enabled: bool,
     pub codex_auto_switch_while_running: bool,
+    #[serde(default)]
+    pub codex_auto_switch_order: config::CodexSwitchOrder,
     /// Codex 短周期自动切号阈值；缺少时长时用于 primary_window（百分比）
     pub codex_auto_switch_primary_threshold: i32,
     /// Codex 周额度自动切号阈值；缺少时长时用于 secondary_window（百分比）
@@ -405,8 +410,10 @@ pub struct GeneralConfig {
     pub trae_solo_cn_quota_alert_threshold: i32,
     /// 是否启用 WorkBuddy 配额预警通知
     pub workbuddy_quota_alert_enabled: bool,
+    pub workbuddy_ai_quota_alert_enabled: bool,
     /// WorkBuddy 配额预警阈值（百分比）
     pub workbuddy_quota_alert_threshold: i32,
+    pub workbuddy_ai_quota_alert_threshold: i32,
     /// 是否启用 MiniMax Code 配额预警通知
     pub minimax_code_quota_alert_enabled: bool,
     /// MiniMax Code 配额预警阈值（百分比）
@@ -752,22 +759,11 @@ fn read_powershell_json_for_antigravity_exe(
     exe_path: &Path,
     script: &str,
 ) -> Option<serde_json::Value> {
-    let mut command = std::process::Command::new("powershell");
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    command
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            script,
-        ])
-        .env("COCKPIT_ANTIGRAVITY_EXE_PATH", exe_path.as_os_str());
+    let mut command = modules::process_timeout::build_powershell_command(
+        "powershell",
+        &["-ExecutionPolicy", "Bypass", "-Command", script],
+    );
+    command.env("COCKPIT_ANTIGRAVITY_EXE_PATH", exe_path.as_os_str());
     let output = modules::process_timeout::output_with_timeout(
         &mut command,
         std::time::Duration::from_secs(5),
@@ -943,6 +939,15 @@ fn cache_antigravity_installed_version_info(
     if let Ok(mut cache) = antigravity_version_cache().lock() {
         cache.insert(antigravity_version_cache_key(target), info.clone());
     }
+}
+
+// Diagnostics must never queue behind a metadata update or trigger a new probe.
+pub(crate) fn cached_antigravity_switch_versions() -> (Option<String>, Option<String>) {
+    let Ok(cache) = antigravity_version_cache().try_lock() else {
+        return (None, None);
+    };
+    let version = |key: &str| cache.get(key).map(|info| info.version.clone());
+    (version("antigravity"), version("antigravity_ide"))
 }
 
 pub fn get_cached_antigravity_installed_version_info_for_target(
@@ -1188,6 +1193,9 @@ fn antigravity_ide_version_uses_shared_credentials(version: &str) -> Option<bool
     Some((major, minor) >= (2, 6))
 }
 
+#[path = "antigravity_client_version.rs"]
+pub(crate) mod antigravity_client_version;
+
 pub(crate) fn antigravity_desktop_version_at(root: &Path) -> Option<String> {
     #[cfg(target_os = "macos")]
     return read_antigravity_macos_bundle_metadata(root).map(|info| info.version);
@@ -1242,7 +1250,7 @@ pub fn resolve_antigravity_installed_version_info_for_target(
     )
 }
 
-fn resolve_antigravity_installed_version_info_quick_for_target(
+pub(crate) fn resolve_antigravity_installed_version_info_quick_for_target(
     target: Option<&str>,
 ) -> Option<AntigravityInstalledVersionInfo> {
     detect_and_cache_antigravity_installed_version_info_for_target(
@@ -1329,6 +1337,7 @@ fn is_general_config_patch_field(key: &str) -> bool {
             | "codebuddy_auto_refresh_minutes"
             | "codebuddy_cn_auto_refresh_minutes"
             | "workbuddy_auto_refresh_minutes"
+            | "workbuddy_ai_auto_refresh_minutes"
             | "minimax_code_auto_refresh_minutes"
             | "qoder_auto_refresh_minutes"
             | "qoder_cn_auto_refresh_minutes"
@@ -1426,6 +1435,7 @@ fn is_general_config_patch_field(key: &str) -> bool {
             | "codex_hide_relay_quota"
             | "top_right_ad_visible"
             | "antigravity_dual_switch_no_restart_enabled"
+            | "antigravity_powertools_auto_sync"
             | "auto_switch_enabled"
             | "auto_switch_weekly_reset_first"
             | "auto_switch_threshold"
@@ -1444,6 +1454,7 @@ fn is_general_config_patch_field(key: &str) -> bool {
             | "auto_switch_selected_account_ids"
             | "codex_auto_switch_enabled"
             | "codex_auto_switch_while_running"
+            | "codex_auto_switch_order"
             | "codex_auto_switch_primary_threshold"
             | "codex_auto_switch_secondary_threshold"
             | "codex_auto_switch_account_scope_mode"
@@ -1486,7 +1497,9 @@ fn is_general_config_patch_field(key: &str) -> bool {
             | "trae_solo_cn_quota_alert_enabled"
             | "trae_solo_cn_quota_alert_threshold"
             | "workbuddy_quota_alert_enabled"
+            | "workbuddy_ai_quota_alert_enabled"
             | "workbuddy_quota_alert_threshold"
+            | "workbuddy_ai_quota_alert_threshold"
             | "minimax_code_quota_alert_enabled"
             | "minimax_code_quota_alert_threshold"
     )
@@ -1731,17 +1744,97 @@ mod antigravity_quota_query_tests {
 
     #[test]
     fn retired_agy_setting_is_ignored_on_load_and_cannot_be_updated() {
-        let key = "antigravity_quota_use_agy";
-        let mut saved = serde_json::to_value(UserConfig::default()).unwrap();
-        saved["auto_refresh_minutes"] = 9.into();
-        for enabled in [true, false] {
-            saved[key] = enabled.into();
-            let mut config: UserConfig = serde_json::from_value(saved.clone()).unwrap();
-            assert_eq!(config.auto_refresh_minutes, 9);
-            assert!(serde_json::to_value(&config).unwrap().get(key).is_none());
+        for key in ["antigravity_quota_use_agy", "antigravity_quota_agy_only"] {
+            let mut saved = serde_json::to_value(UserConfig::default()).unwrap();
+            saved["auto_refresh_minutes"] = 9.into();
+            for enabled in [true, false] {
+                saved[key] = enabled.into();
+                let mut config: UserConfig = serde_json::from_value(saved.clone()).unwrap();
+                assert_eq!(config.auto_refresh_minutes, 9);
+                assert!(serde_json::to_value(&config).unwrap().get(key).is_none());
 
-            let updates = JsonMap::from_iter([(key.to_owned(), enabled.into())]);
-            assert!(apply_general_config_updates(&mut config, &updates).is_err());
+                let updates = JsonMap::from_iter([(key.to_owned(), enabled.into())]);
+                assert!(apply_general_config_updates(&mut config, &updates).is_err());
+            }
         }
     }
+}
+
+#[test]
+fn codex_switch_order_round_trips_without_enabling_automatic_switching() {
+    let key = "codex_auto_switch_order";
+    let mut raw = serde_json::to_value(UserConfig::default()).unwrap();
+    raw.as_object_mut().unwrap().remove(key);
+    let mut cfg: UserConfig = serde_json::from_value(raw).unwrap();
+    assert!(cfg.codex_auto_switch_order.rules.is_empty());
+    let order = serde_json::json!({
+        "rules":["expiry","reset_credit","plan","remaining"],
+        "plans":["team","pro"],
+        "reset_credit_preference":"without_credit_first"
+    });
+    let patch = JsonMap::from_iter([(key.to_owned(), order.clone())]);
+    apply_general_config_updates(&mut cfg, &patch).unwrap();
+    let saved = serde_json::to_value(&cfg).unwrap();
+    assert_eq!(saved[key], order);
+    let loaded: UserConfig = serde_json::from_value(saved).unwrap();
+    assert_eq!(loaded.codex_auto_switch_order, cfg.codex_auto_switch_order);
+    assert!(!loaded.codex_auto_switch_enabled);
+
+    for preference in ["with_credit_first", "without_credit_first"] {
+        let raw = serde_json::json!({
+            "rules": ["reset_credit"],
+            "plans": [],
+            "reset_credit_preference": preference,
+        });
+        let parsed: config::CodexSwitchOrder = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(serde_json::to_value(parsed).unwrap(), raw);
+    }
+    let parsed: config::CodexSwitchOrder = serde_json::from_value(serde_json::json!({
+        "rules": ["reset_credit"],
+        "plans": [],
+    }))
+    .unwrap();
+    assert_eq!(parsed.reset_credit_preference, None);
+    assert_eq!(
+        serde_json::to_value(parsed).unwrap(),
+        serde_json::json!({
+            "rules": ["reset_credit"],
+            "plans": [],
+        })
+    );
+}
+
+#[test]
+fn workbuddy_ai_settings_are_independent_on_upgrade_and_patch() {
+    let mut raw = serde_json::to_value(UserConfig::default()).unwrap();
+    for suffix in ["auto_refresh_minutes", "quota_alert_enabled", "quota_alert_threshold"] {
+        raw.as_object_mut().unwrap().remove(&format!("workbuddy_ai_{suffix}"));
+    }
+    raw["workbuddy_auto_refresh_minutes"] = 77.into();
+    raw["workbuddy_quota_alert_threshold"] = 35.into();
+    raw["workbuddy_quota_alert_enabled"] = true.into();
+    raw["workbuddy_ai_app_path"] = "international".into();
+    raw["workbuddy_ai_share_sessions_on_switch"] = false.into();
+    let mut cfg: UserConfig = serde_json::from_value(raw).unwrap();
+    assert_eq!(cfg.workbuddy_ai_auto_refresh_minutes, 10);
+    assert_eq!(cfg.workbuddy_ai_quota_alert_threshold, 20);
+    assert!(!cfg.workbuddy_ai_quota_alert_enabled);
+    let updates = JsonMap::from_iter([
+        ("workbuddy_ai_auto_refresh_minutes".into(), 10080.into()),
+        ("workbuddy_ai_quota_alert_threshold".into(), 12.into()),
+        ("workbuddy_ai_quota_alert_enabled".into(), true.into()),
+    ]);
+    apply_general_config_updates(&mut cfg, &updates).unwrap();
+    assert_eq!(cfg.workbuddy_auto_refresh_minutes, 77);
+    assert_eq!(cfg.workbuddy_quota_alert_threshold, 35);
+    assert!(cfg.workbuddy_quota_alert_enabled);
+    apply_general_config_updates(&mut cfg, &JsonMap::from_iter([
+        ("workbuddy_auto_refresh_minutes".into(), (-1).into()),
+        ("workbuddy_quota_alert_enabled".into(), false.into()),
+    ])).unwrap();
+    assert_eq!(cfg.workbuddy_ai_auto_refresh_minutes, 10080);
+    assert_eq!(cfg.workbuddy_ai_quota_alert_threshold, 12);
+    assert!(cfg.workbuddy_ai_quota_alert_enabled);
+    assert_eq!(cfg.workbuddy_ai_app_path, "international");
+    assert!(!cfg.workbuddy_ai_share_sessions_on_switch);
 }

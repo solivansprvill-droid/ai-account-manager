@@ -52,7 +52,7 @@
 - **统一账号入口**：从账号页打开启动弹框，选择 Antigravity、Antigravity IDE 或官方 CLI（`agy`）。可以仅切号，也可以切号后启动。CLI 支持指定工作目录。
 - **共享登录**：IDE 2.6 起，默认 IDE、采用系统凭据的 App 和使用 Google 登录的 `agy` 可以共用登录凭据。旧版 IDE 使用独立的本地登录状态。
 - **CLI 独立登录**：选择账号 → Antigravity CLI → 勾选「为 CLI 使用独立登录」→「独立启动」。可在桌面端保持账号 A，同时用账号 B、C 分别运行官方 `agy`（1.5.22 起）。每个账号使用单独的主目录、配置、历史和本地登录文件，工作目录仍可自选。移入回收站时会尝试清除该账号的独立登录文件，保留历史。已运行的进程不会被强制退出。未勾选时沿用共享登录。
-- **多种导入**：支持 OAuth 授权、Refresh Token、插件同步
+- **账号导入**：支持 OAuth 授权、Refresh Token 和插件同步。粘贴令牌、批量文本或导入 JSON 时自动识别授权方式。优先用官方 `agy` 刷新并核对账号。若未安装或版本过低，旧版或未标明授权方式的令牌会通过 Google OAuth 刷新，再向 Google 查询账号邮箱。统一授权仍需 `agy`。
 - **唤醒任务**：定时唤醒 AI 模型，提前触发配额重置周期
 
 > ![Antigravity IDE Accounts](docs/images/antigravity_list.png)
@@ -79,6 +79,7 @@
 - **计划识别**：自动识别账号 Plan 类型 (Basic, Plus, Team 等)
 - **原生下一步预测（Tab）**：可在 Codex 增强设置中为本地 API 接入开启，默认关闭；使用当前对话的供应商和模型，额外消耗 API 额度。保存后通过 Cockpit 重启目标 Codex 实例生效，详见[功能说明](docs/codex-native-predictions.md)。
 - **ChatGPT 官方授权**：在“API 服务 → 管理成员（添加账号）”中主动选择官方通道，可在独立弹框中为已有 Codex 账号绑定 OpenAI Sign in with ChatGPT 授权。打开后自动准备并显示授权链接和手动回调输入，可复制链接、使用无痕窗口或手动提交回调；授权窗口可以取消；未加入服务的账号仅保存授权，不会自动加入。卡片和添加账号列表以紧凑的「官」标识显示官方授权绑定状态；有效绑定始终高亮，不受是否加入 API 服务影响，服务成员状态单独显示。API 服务选择“官方优先”后，优先使用已绑定的官方授权；遇到可安全重试的授权拒绝、通道或连接异常时，先尝试同账号原有的本地 OAuth 通道，再沿用当前 Key 范围内的账号池规则。“仅本地”保留明确选择；回退不解除授权，仍执行账号、模型、额度、并发与代理限制。已输出内容或执行状态不明的请求不重放。资格拒绝会暂停官方通道，检查或重新授权后可恢复；临时错误按退避时间重新尝试官方。官方通道按默认速度发送，不传递 Fast/超快等速度覆盖；此适配不视为授权拒绝，也不触发回退或暂停模型。若随后因真实异常回退本地，则保留原始速度选择，由本地上游决定是否支持。请求记录显示原始速度、官方默认速度适配、源账号、实际拒绝、预检或暂停跳过、本地尝试、上游请求 ID 与最终结果；上游回报的档位单独保留，不据此推断实际加速。鹈鹕测智和手动、定时唤醒优先使用原账号绑定的官方第三方授权，未绑定时沿用原通道，不依赖 API 服务是否启动或加入集合。测智与唤醒在已绑定但失效时仍提示处理授权，不静默改用原凭据，不换号或重复生成。服务成员始终使用原账号，成员弹框在账号名和优先级之间用下拉选择“官方优先 / 仅本地”，其余字段位置不变；未授权时选择官方会打开授权弹框，成功后更新草稿，取消保持原方式。勾选和保存集合均不弹引导，保存时统一提交成员与接入方式，关闭弹框仍保留已完成的账号授权。本版本取消启动、页面进入和普通账号添加时的官方授权自动提示及新功能提醒；没有官方授权时默认使用本地网关，已有明确接入方式仍保留。后续可在“API 服务 → 管理成员（添加账号）”中选择接入方式或进入授权管理，统计区和总览工具栏不再单独放入口。名称、套餐、额度和分组始终沿用原账号资料。不改变原 Codex 客户端登录、切号或实例绑定；两套凭据独立加密保存并自动刷新。首次授权完成后直接保存并绑定；授权及加入流程无需选择模型、唤醒或发送测试推理。移除 API 服务成员会保留授权和上次接入方式，重新加入时直接复用，必要时自动续期。授权作为原账号的附加能力，列表只保留“授权/管理授权”，管理操作打开独立弹框；管理与重新授权不会自动加入服务。切换接入方式保留服务成员及 Key 范围和优先级；解除官方授权时明确选择改用本地网关或暂停，成员继续保留。暂停仅影响当前 API 服务，Rust 引擎会阻止该成员处理新请求，不改客户端登录；只有显式移出服务才移除成员。检查授权不会生成回复；官网撤销后会在检查、请求或续期时识别，不提供实时撤销通知。官方通道生图固定禁止。Rust 原生引擎通过官方公共 Responses HTTP/SSE 调用，支持本地 function/custom 工具、客户端工具发现和结果回传；工具由客户端执行，网关不代为执行本地操作。客户端 WebSocket 由本地网关转为 HTTP/SSE，连续对话仅使用经过调用者与账号归属校验的本地历史，未知 `previous_response_id` 仍需补齐完整 `input`。套餐通道不提供 compact、音频或官方未开放的托管工具。未知订阅不显示 Free；本地请求与 Token 统计仅代表本服务用量，剩余套餐额度和授权在 ChatGPT 设置中查看与管理。
+- **混合账号池中的 Tool Search**：如果第三方 Responses 账号也提供同名模型，却没有声明支持 Tool Search，Codex 可能在首轮请求中内联全部工具定义。要让该模型只走本地 Codex OAuth 通道，在 API 服务的「禁用模型」中为每个冲突的第三方账号添加该模型 ID（例如 `gpt-6.3-astra`）。规则对使用该账号的所有 Key 生效，其他模型仍可使用该账号。若只希望限制一个客户端，请为它创建独立 Key，在「账号轮转范围 → 自定义账号池」中仅选择兼容账号。
 - **自动能力兜底**：当前账号不支持请求能力时，API 服务自动在当前 Key 已授权的账号池中寻找兼容账号，无需单独开启或填写备用名单。候选继续受模型映射、配额及并发限制；未知能力先由当前上游处理，不发起付费探测。换号会发送必要的对话内容并消耗目标账号额度，请求详情保留相关证据。仅对明确执行前拒绝、历史完整且可安全迁移的请求换号；不重放已输出或执行状态不明的请求，不丢弃私有文件、向量库、容器引用或不兼容密文。Files、向量库和容器管理接口不属于此功能。
 - **Claude 模型网关**：在 Codex「模型供应商」选择 Anthropic 协议，填写网关地址与 Key，选择 `x-api-key` 或 Bearer 鉴权；可从剪贴板导入 Claude Code settings 或桌面端 Gateway 配置，获取或手动填写模型目录。将对应 API Key 账号加入 API 服务后，模型会进入服务目录及接管的 Codex 模型选择器。Claude 协议行为参考 CLIProxyAPI `9717e325`：Rust 引擎支持流式回复、客户端工具发现、function/custom/namespace 与 MCP 工具回传、网页搜索结果及引用回放，以及 `/responses/compact` 和会话内压缩。搜索结果按调用方、账号与会话缓存，便于在 Codex 保存历史时缺少专有字段的情况下继续回放；压缩使用当前 Claude 模型生成摘要并保存为可继续使用的状态。终端、文件修改和多 Agent 等客户端工具仍由 Codex 执行并受其权限控制。结构化输出采用格式指令适配，不保证严格 JSON Schema 约束；网页搜索需要上游开放相应工具，Claude 协议适配本身不会增加生图等上游未提供的服务端能力。
 - **API 服务**：统一由宿主内的 Rust 引擎运行，支持 Responses HTTP/SSE/WebSocket、上下文压缩及 Chat Completions、Claude、Gemini、Ollama 协议兼容。旧 Go/legacy 选择自动迁移，保留账号池、代理、设置、端口、API Key 与历史记录；实例网关继续按 profile 隔离。已移除 Go 引擎和切换入口，不再依赖 Go 工具链或 sidecar。
@@ -89,6 +90,10 @@
 > ![Codex Accounts](docs/images/codex_list.png)
 
 #### 3.1 Codex 应用多开
+
+**Windows 插件授权**　部分插件通过浏览器回到 `codex://`，Windows 可能启动默认实例。若发起连接的实例仍显示未连接，且默认实例日志出现 `pending_state_missing`，请在默认实例使用目标账号发起并完成连接。需要在独立实例访问 GitHub 时，可在该实例单独配置 GitHub MCP Server（STDIO）并完成其自身授权。这不会连接桌面版 GitHub 插件。请勿复制或转发授权回调链接。
+
+**退出 Cockpit 后 Codex 断网**　使用官方账号直登时，在账号代理中选择「使用客户端原设置」，然后重启对应的 Codex 实例。网络允许直接访问时也可选择「强制直连」。如果实例绑定的是本地 API 服务，实际请求仍需经过 Cockpit，请保持服务运行。
 
 Codex 同样支持多账号多实例并行运行。比如同时打开两个 Codex，分别绑定不同账号，分别处理不同项目，互不影响。
 
@@ -297,6 +302,7 @@ Grok CLI 默认实例通常直接沿用官方 `~/.grok` 目录，启动时不设
   - 系统应用数据目录下 `com.jlcodes.cockpit-tools`：宿主应用的 WebView 状态等；历史 `com.antigravity.cockpit-tools` 目录仅用于旧数据兼容导入
 - **Grok CLI 凭据不加密**：access token/refresh token 以明文 JSON 保存在本机，主要依赖操作系统账号隔离与本地文件权限保护；Unix 系统上凭据目录设为 `0700`、凭据文件设为 `0600`。脱敏导出不包含 token，不能作为登录备份
 - **WebSocket 默认仅本机访问**：监听 `127.0.0.1`，默认端口 `19528`，可在设置中关闭或改端口。
+  首选端口被占用时，备用端口也仅监听 `127.0.0.1`。WSL 插件无法通过 Windows 主机的局域网或虚拟网卡地址连接，请在 Windows 上运行插件，或使用能访问 Windows 回环地址的 WSL 网络配置。
 - **什么时候会联网**：OAuth 登录、Token 刷新、配额查询、版本更新检查等官方接口请求。
 - **macOS 隐私权限弹窗说明**：在 Cockpit Tools 中启动 Codex/agent 后，如果 agent 执行的 shell 命令访问桌面、文稿、下载、照片等受保护目录，macOS 可能会把权限请求显示为“Cockpit Tools 想要访问……”。这是因为这些命令是 Cockpit Tools 启动的子进程，系统会把权限归因到宿主应用；这不等同于 Cockpit Tools 主程序主动扫描这些目录。是否允许取决于你是否信任当前 agent 任务和它将要执行的命令；不确定时可以选择拒绝，或先把项目放在普通工作目录中运行。
 - **实用安全建议**：
@@ -370,7 +376,7 @@ Grok CLI 默认实例通常直接沿用官方 `~/.grok` 目录，启动时不设
 
 从 [GitHub Releases](https://github.com/solivansprvill-droid/ai-account-manager/releases) 手动下载 Windows x64 的 EXE 或 MSI。v1.6.2 便携 ZIP 缺少辅助脚本、菜单图标和许可文件，建议使用安装包。新版便携包须完整解压后再运行，Windows 需要 WebView2。
 
-本版关闭自动更新。历史变更记录包含上游版本，可下载版本以本仓库发布页为准。
+本版不自动下载安装。仅当[本仓库](https://github.com/solivansprvill-droid/ai-account-manager/releases)发布更高的正式版时才显示更新入口。版本记录包含上游历史，仅供阅读。
 
 ---
 
@@ -431,6 +437,19 @@ cockpit-cli account switch codebuddy_cn_cli "账号ID" --json
 cockpit-cli api-service members --json
 cockpit-cli api-service add "Codex账号ID" --json
 cockpit-cli api-service remove "服务成员账号ID" --json
+cockpit-cli pelican start "Codex账号ID1" "Codex账号ID2" --prompt "统一测试题" --model "gpt-6.3-astra" --effort low --json
+cockpit-cli pelican providers --json
+cockpit-cli pelican start "Codex账号ID" --mode fingerprint --model "gpt-6.3-astra" --fingerprint-tokenizer --json
+cockpit-cli pelican start --mode fingerprint --provider-target "供应商ID:API密钥ID:模型ID" --fingerprint-image --json
+cockpit-cli pelican active --json
+cockpit-cli pelican get "批次ID" --json
+cockpit-cli pelican history --json
+cockpit-cli pelican cancel "批次ID" --json
+cockpit-cli account tags "Codex账号ID" --add "正常" --remove "降智" --json
+cockpit-cli account groups --json
+cockpit-cli account group add "正常" "Codex账号ID" --json
+cockpit-cli account group remove "正常" "Codex账号ID" --json
+cockpit-cli account group move --from "降智" --to "正常" "Codex账号ID" --json
 ```
 
 - `account platforms` 列出可用目标 ID。`account list` 返回账号 ID、显示信息、原始套餐和标签。额度与切号使用所选目标的精确账号 ID。
@@ -441,6 +460,8 @@ cockpit-cli api-service remove "服务成员账号ID" --json
 - 两种查询的 `rateLimit` 来自 Cockpit 已有的模型探测结果和关联的本地 WorkBuddy 日志。每条记录包括模型（已知时）、预计恢复时间 `resetAtMs` 和确认恢复时间 `recoveredAtMs`。`reset_elapsed` 表示已到预计恢复时间，仍待确认。`not_observed` 表示没有近期记录，`unavailable` 表示暂时无法读取。查询不会发起模型探测。
 - `account switch codebuddy_cn_cli` 需要本机已安装 CodeBuddy Code CLI，且运行支持该目标的新版 Cockpit 桌面端。命令使用列表中的账号 ID，在 Cockpit 配置的终端里启动国内站 CLI。账号选择只对这次启动生效。返回 `cli_launch_dispatched` 表示启动命令已交给终端。
 - `api-service members` 列出全局 API 服务成员，包含成员账号 ID、来源账号 ID、接入方式和暂停状态。`add` 通过现有本地接入规则加入已保存的 Codex 账号，返回新增 ID 和跳过原因。`remove` 使用成员列表中的 `accountId`，返回实际移出的成员 ID，保留原账号。
+- `pelican start <账号 ID>... --prompt <题面> --model <模型> --effort <推理档位> [--concurrency N] --json` 在桌面端发起一轮 Codex 账号测智并立即返回批次 ID；测试会消耗所选账号额度。`--mode fingerprint` 可改为模型指纹检测：支持 `--fingerprint-image` 图片题面、`--fingerprint-tokenizer` 差分分词器探测，以及通过可重复的 `--provider-target "供应商ID:API密钥ID:模型ID"` 选择已保存的模型供应商目标（可只测供应商，此时不需要账号 ID，`--model` 可省略）。指纹测试不发送 `--prompt`，`--effort` 可省略。`pelican providers --json` 列出可用于指纹测试的供应商、API 密钥和模型清单，不会返回密钥内容。`pelican active`、`pelican get <批次 ID>`、`pelican history` 查看进度与结果，`pelican cancel <批次 ID>` 停止测试。测智需要支持 `pelican_tests_v1` 的桌面端；指纹测试和供应商清单需要支持 `pelican_fingerprint_v1` 的桌面端。
+- `account tags <账号 ID>... --add <标签> --remove <标签> --json` 修改一个或多个 Codex 账号的标签，至少提供一个 `--add` 或 `--remove`。标签会去除首尾空白并转为小写，最长 20 个字符，其他已有标签会保留。`account groups --json` 列出 Codex 分组和成员账号 ID；`account group add/remove/move` 通过分组 ID 或唯一分组名修改成员关系。增加和移除保留其他分组成员关系；移动只转移当前在来源分组中的所选账号，并保留无关分组。`move` 使用 `--from` 和 `--to`。这些操作需要支持 `codex_account_organization_v1` 的桌面端。
 - 新命令在标准输出返回 JSON，`--json` 时使用单行格式。失败通过非零退出码和标准错误返回。旧的顶层 `list` 和 `switch` 仍可用于其原有平台的无桌面操作。
 
 #### 本机 MCP 与技能
@@ -453,7 +474,7 @@ cockpit-cli api-service remove "服务成员账号ID" --json
 codex mcp add cockpit-tools -- "/绝对路径/cockpit-cli" mcp
 ```
 
-账号操作使用同机、同用户、同数据目录的 Cockpit 桌面端。工具沿用现有 CLI 的结果，可查询平台、账号、已保存的额度，按需请求实时刷新，切换账号，以及查询、添加和移出 Codex API 服务成员。`list_platforms` 可查看 CLI 自身支持的目标。切号可能启动或重启相应客户端，工具会返回执行结果和警告。
+账号操作使用同机、同用户、同数据目录的 Cockpit 桌面端。工具沿用现有 CLI 的结果，可查询平台、账号、已保存的额度，按需请求实时刷新，切换账号，发起、查看及停止 Codex 账号测智，以及查询、添加和移出 Codex API 服务成员。`list_platforms` 可查看 CLI 自身支持的目标。切号可能启动或重启相应客户端，工具会返回执行结果和警告。
 
 选择 **导出技能** 保存 `SKILL.md`，或运行 `cockpit-cli skill` 获取同一份 [cockpit-local 技能](skills/cockpit-local/SKILL.md)。将文件放进 AI 客户端使用的 `cockpit-local` 技能目录。技能可以使用已连接的 MCP，也可以通过 CLI 的 `--json` 参数调用同一组操作。
 
@@ -473,6 +494,33 @@ https://ai-account-manager.malehaamshf.workers.dev
 
 - 人工智能小铺：https://wzyp.cn/shop/86CA7TA7
 - 人工智能小铺2：https://www.16688.com.cn/shop/X8888
+
+---
+
+## 👥 核心贡献者
+
+感谢以下开发者为 Cockpit Tools 的持续发展作出的重要贡献。
+
+<table>
+  <tr>
+    <td align="center" width="16%"><a href="https://github.com/puzi12138"><img src="https://github.com/puzi12138.png?size=120" width="60" alt="" /><br /><sub>puzi12138</sub></a></td>
+    <td align="center" width="16%"><a href="https://github.com/fx-an"><img src="https://github.com/fx-an.png?size=120" width="60" alt="" /><br /><sub>fx-an</sub></a></td>
+    <td align="center" width="16%"><a href="https://github.com/Jonesxq"><img src="https://github.com/Jonesxq.png?size=120" width="60" alt="" /><br /><sub>Jonesxq</sub></a></td>
+    <td align="center" width="16%"><a href="https://github.com/lcpdeb"><img src="https://github.com/lcpdeb.png?size=120" width="60" alt="" /><br /><sub>lcpdeb</sub></a></td>
+    <td align="center" width="16%"><a href="https://github.com/xhrxgr"><img src="https://github.com/xhrxgr.png?size=120" width="60" alt="" /><br /><sub>xhrxgr</sub></a></td>
+    <td align="center" width="16%"><a href="https://github.com/kin001"><img src="https://github.com/kin001.png?size=120" width="60" alt="" /><br /><sub>kin001</sub></a></td>
+  </tr>
+  <tr>
+    <td align="center" width="16%"><a href="https://github.com/xdd666t"><img src="https://github.com/xdd666t.png?size=120" width="60" alt="" /><br /><sub>xdd666t</sub></a></td>
+    <td align="center" width="16%"><a href="https://github.com/CLBF5201314"><img src="https://github.com/CLBF5201314.png?size=120" width="60" alt="" /><br /><sub>CLBF5201314</sub></a></td>
+    <td align="center" width="16%"><a href="https://github.com/Ac-spider"><img src="https://github.com/Ac-spider.png?size=120" width="60" alt="" /><br /><sub>Ac-spider</sub></a></td>
+    <td align="center" width="16%"><a href="https://github.com/mikessslx"><img src="https://github.com/mikessslx.png?size=120" width="60" alt="" /><br /><sub>mikessslx</sub></a></td>
+    <td align="center" width="16%"><a href="https://github.com/whisperLiang"><img src="https://github.com/whisperLiang.png?size=120" width="60" alt="" /><br /><sub>whisperLiang</sub></a></td>
+    <td align="center" width="16%"><a href="https://github.com/SkyblueeeLabs"><img src="https://github.com/SkyblueeeLabs.png?size=120" width="60" alt="" /><br /><sub>SkyblueeeLabs</sub></a></td>
+  </tr>
+</table>
+
+[查看全部贡献者 →](https://github.com/jlcodes99/cockpit-tools/graphs/contributors)
 
 ---
 

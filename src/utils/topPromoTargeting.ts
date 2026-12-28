@@ -8,6 +8,7 @@ const TOP_PROMO_PAGE_PLATFORM_TARGETS: Partial<Record<Page, readonly string[]>> 
   workbuddy_ai: ['workbuddy-ai'],
   overview: ['antigravity', 'antigravity-ide'],
   'antigravity-usage': ['antigravity', 'antigravity-ide'],
+  'antigravity-forecast': ['antigravity', 'antigravity-ide'],
   instances: ['antigravity', 'antigravity-ide'],
   wakeup: ['antigravity', 'antigravity-ide'],
   verification: ['antigravity', 'antigravity-ide'],

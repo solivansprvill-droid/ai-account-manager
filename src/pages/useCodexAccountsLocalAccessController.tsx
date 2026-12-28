@@ -1,5 +1,6 @@
 import { useCodexLocalAccessPortRecovery } from "../components/codex/CodexLocalAccessPortRecovery";
-import { summarizeAccountPoolHealth } from "../components/codex/codexLocalAccessModalModel";
+import { subscribeCodexAccountAliases } from "../utils/codexAccountAlias";
+import { accountPoolDetails } from "../components/codex/codexLocalAccessModalModel";
 import { reuseCodexServiceJoin } from "../utils/codexServiceJoin";
 import { listChatGptPlanAccounts, chatGptPlanErrorKey } from "../services/chatgptPlanService";
 import { isCodexChatgptPlanAccount } from "../types/codex";
@@ -28,6 +29,8 @@ import { useCodexAccountOverviewMemberView } from "../hooks/useCodexAccountOverv
 import { saveCodexApiServiceMembers, type CodexApiServiceMemberOptions } from "../utils/codexApiServiceMemberSelection";
 import { extractCodexQuotaErrorCode, extractCodexQuotaErrorStatusCode, isVerboseCodexQuotaErrorMessage, summarizeCodexQuotaErrorMessage } from "../utils/codexQuotaError";
 import { buildCodexAccountPresentation } from "../presentation/platformAccountPresentation";
+import { useStaticCountdownNow } from "../hooks/useStaticCountdownNow";
+import { collectCodexResetTargetMs } from "../utils/staticCountdownClock";
 import { withCodexRemotePresentation } from '../utils/codexRemotePresentation';
 import { isCodexIdTokenReauthReason } from "../utils/codexSwitchAuthFailure";
 import { CODEX_PLAN_BADGE_STYLE_CHANGED_EVENT, getCodexPlanBadgeStyle, type CodexPlanBadgeStyle } from "../utils/codexPreferences";
@@ -468,6 +471,8 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
     const [planBadgeStyle, setPlanBadgeStyle] = useState<CodexPlanBadgeStyle>(
       getCodexPlanBadgeStyle,
     );
+    const [aliasRevision, setAliasRevision] = useState(0);
+    useEffect(() => subscribeCodexAccountAliases(() => setAliasRevision(current => current + 1)), []);
   
     useEffect(() => {
       const syncPlanBadgeStyle = () => {
@@ -485,6 +490,9 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
       };
     }, []);
   
+    const countdownTargets = useMemo(() => collectCodexResetTargetMs(accounts), [accounts]);
+    const countdownNowMs = useStaticCountdownNow(countdownTargets);
+
     const accountPresentations = useMemo(() => {
       const map = new Map<
         string,
@@ -492,16 +500,17 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
       >();
       // planBadgeStyle forces rebuild when quick-settings style changes (event-driven).
       void planBadgeStyle;
-      accounts.forEach((a) => map.set(a.id, buildCodexAccountPresentation(a, t)));
+      void aliasRevision;
+      accounts.forEach((a) => map.set(a.id, buildCodexAccountPresentation(a, t, countdownNowMs)));
       return map;
-    }, [accounts, t, planBadgeStyle]);
+    }, [accounts, t, planBadgeStyle, aliasRevision, countdownNowMs]);
   
     const resolvePresentation = useCallback(
       (account: CodexAccount) => {
-        const presentation = accountPresentations.get(account.id) ?? buildCodexAccountPresentation(account, t);
+        const presentation = accountPresentations.get(account.id) ?? buildCodexAccountPresentation(account, t, countdownNowMs);
         return withCodexRemotePresentation(account,presentation,apiKeyUsageMap[account.id]?.summary,t('common.apiBudget.gatewayName'));
       },
-      [accountPresentations, apiKeyUsageMap, t],
+      [accountPresentations, apiKeyUsageMap, t, countdownNowMs],
     );
   
     const resolveSubscriptionPresentation = useCallback(
@@ -625,16 +634,11 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
       healthAccounts: localAccessHealthAccounts,
       unconfirmedAccountIds: localAccessUnconfirmedAccountIds,
     } = useCodexApiServiceAccounts(accounts, localAccessCollection, showLocalAccessModal);
-    const localAccessAccountPoolHealthSummary = useMemo(
-      () => summarizeAccountPoolHealth(localAccessHealthAccounts, localAccessCollection?.accountIds ?? [],
+    const { summary: localAccessAccountPoolHealthSummary, members: localAccessPoolMembers } = useMemo(
+      () => accountPoolDetails(localAccessHealthAccounts, localAccessCollection?.accountIds ?? [],
         localAccessState, localAccessUnconfirmedAccountIds),
       [localAccessHealthAccounts, localAccessCollection?.accountIds, localAccessState, localAccessUnconfirmedAccountIds],
     );
-    const localAccessAccountPoolHealthHasIssue =
-      localAccessAccountPoolHealthSummary.available <
-      localAccessAccountPoolHealthSummary.total - localAccessAccountPoolHealthSummary.unconfirmed ||
-      localAccessAccountPoolHealthSummary.abnormal > 0 ||
-      localAccessAccountPoolHealthSummary.cooldown > 0;
     const localAccessQuotaPoolLabels = useMemo(
       () => ({
         weekly: t("codex.localAccess.quotaPool.weeklyShort", "周"),
@@ -964,7 +968,7 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
     );
   
     const handleAddLocalAccessAccount = useCallback(
-      async (accountId: string) => {
+      async (accountId: string, sourceView: "overview" | "preview" = "overview") => {
         if (addingLocalAccessAccountId) return;
         const source = accounts.find((account) => account.id === accountId);
         setAddingLocalAccessAccountId(accountId);
@@ -1012,13 +1016,12 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
             : accountId.startsWith("antigravity-oauth:") ? antigravityMemberError(t, error)
             : accountId.startsWith("workbuddy-oauth:") ? formatAcpCodexError(t, error)
             : message;
-          setMessage({
-            text: t("messages.actionFailed", {
-              action: t("codex.localAccess.entryAction", "添加至 API 服务"),
-              error: detail,
-            }),
-            tone: "error",
+          const text = t("messages.actionFailed", {
+            action: t("codex.localAccess.entryAction", "添加至 API 服务"),
+            error: detail,
           });
+          if (sourceView === "preview") throw new Error(text);
+          setMessage({ text, tone: "error" });
         } finally {
           setAddingLocalAccessAccountId(null);
         }
@@ -1027,7 +1030,7 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
     );
   
     const handleRemoveLocalAccessAccount = useCallback(
-      async (accountId: string) => {
+      async (accountId: string, sourceView: "overview" | "preview" = "overview") => {
         if (addingLocalAccessAccountId) return;
         setAddingLocalAccessAccountId(accountId);
         try {
@@ -1042,13 +1045,12 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
           });
         } catch (error) {
           console.error("Failed to remove account from API service:", error);
-          setMessage({
-            text: t("messages.actionFailed", {
-              action: t("codex.localAccess.removeAction", "移除 API 服务"),
-              error: String(error).replace(/^Error:\s*/, ""),
-            }),
-            tone: "error",
+          const text = t("messages.actionFailed", {
+            action: t("codex.localAccess.removeAction", "移除 API 服务"),
+            error: String(error).replace(/^Error:\s*/, ""),
           });
+          if (sourceView === "preview") throw new Error(text);
+          setMessage({ text, tone: "error" });
         } finally {
           setAddingLocalAccessAccountId(null);
         }
@@ -1064,7 +1066,7 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
       if (!canDirectlyAddLocalAccessAccount(account)) return null;
       const label = t("codex.localAccess.entryAction", "添加至 API 服务");
       return (
-        <button
+        <button data-quick="api-pool"
           type="button"
           className={`${className} codex-official-add-action`}
           onClick={() => void handleAddLocalAccessAccount(account.id)}
@@ -1920,7 +1922,7 @@ export function useCodexAccountsLocalAccessController(context: Pick<ReturnType<t
     stopInstanceGateway,
     restartInstanceGateway,
     localAccessAccountIdSet,
-    localAccessAccountPoolHealthHasIssue,
+    localAccessPoolMembers,
     localAccessAccountPoolHealthSummary,
     localAccessAddressOptions,
     localAccessBusy,

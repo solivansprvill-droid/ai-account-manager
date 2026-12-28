@@ -41,18 +41,6 @@ function getUpdaterReleaseHighlights(version: string, language: string): string 
   return language.toLowerCase().startsWith('zh') ? highlights.zh : highlights.en;
 }
 
-export function getUpdaterReleaseHighlightLines(
-  version: string,
-  language: string,
-): string[] {
-  const highlights = getUpdaterReleaseHighlights(version, language);
-  return highlights
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.startsWith('- '))
-    .map((line) => line.slice(2));
-}
-
 export function parseUpdaterReleaseNotes(notes?: string): ParsedUpdaterReleaseNotes {
   const normalized = normalizeNotes(notes);
   if (!normalized) {
@@ -110,8 +98,17 @@ export function prependUpdaterReleaseHighlights(
   return normalizedNotes ? `${highlights}\n\n${normalizedNotes}` : highlights;
 }
 
-export function resolveUpdaterDownloadUrl(version: string): string {
-  return hasPublishedRelease(version)
-    ? RELEASES_URL + '/tag/v' + version.trim()
-    : RELEASES_URL;
+export function resolveUpdaterDownloadUrl(
+  version: string,
+  rawJson?: Record<string, unknown>,
+  windowsPortable = false,
+): string {
+  if (windowsPortable) {
+    const tag = encodeURIComponent(normalizeVersion(version));
+    return `${RELEASES_URL}/download/v${tag}/AI.Account.Manager_${tag}_x64-portable.zip`;
+  }
+  const safeVersion = normalizeVersion(version);
+  const ownUrl = RELEASES_URL + '/tag/v' + safeVersion;
+  if (rawJson?.html_url === ownUrl && /^\d+\.\d+\.\d+$/.test(safeVersion)) return ownUrl;
+  return hasPublishedRelease(safeVersion) ? RELEASES_URL + '/tag/v' + safeVersion : RELEASES_URL;
 }

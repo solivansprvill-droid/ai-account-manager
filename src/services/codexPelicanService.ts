@@ -1,10 +1,24 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { CodexPelicanArtifact, CodexPelicanBatch, CodexPelicanRequest } from '../types/codexPelican';
+import type {
+  CodexPelicanArtifact,
+  CodexPelicanBatch,
+  CodexPelicanRequest,
+  FingerprintDataStatus,
+  PreparedChallenge,
+} from '../types/codexPelican';
 
 export const startPelican = (request: CodexPelicanRequest) =>
   invoke<CodexPelicanBatch>('codex_pelican_start', { request });
-export const retryPelican = (batchId: string, itemId: string) =>
-  invoke<CodexPelicanBatch>('codex_pelican_retry', { batchId, itemId });
+export const retryPelican = (
+  batchId: string,
+  itemId: string,
+  preparedChallenges?: PreparedChallenge[],
+) =>
+  invoke<CodexPelicanBatch>('codex_pelican_retry', {
+    batchId,
+    itemId,
+    ...(preparedChallenges ? { preparedChallenges } : {}),
+  });
 export const activePelican = () => invoke<CodexPelicanBatch | null>('codex_pelican_active');
 export const getPelican = (batchId: string) => invoke<CodexPelicanBatch>('codex_pelican_get', { batchId });
 export const historyPelican = (offset: number, limit = 20) =>
@@ -27,3 +41,51 @@ export const deletePelican = (batchId: string) => invoke<void>('codex_pelican_de
 
 export const browserPelican = (batchId: string, itemId: string) =>
   invoke<string>('codex_pelican_browser', { batchId, itemId });
+
+export const fingerprintDataStatusPelican = () =>
+  invoke<FingerprintDataStatus>('codex_pelican_fingerprint_data_status');
+export const fingerprintDataRefreshPelican = (force = false) =>
+  invoke<FingerprintDataStatus>('codex_pelican_fingerprint_data_refresh', { force });
+export const fingerprintPrepareChallengesPelican = (targetCount: number) =>
+  invoke<PreparedChallenge[][]>('codex_pelican_fingerprint_prepare_challenges', { targetCount });
+export const fingerprintStopProbePelican = (batchId: string, itemId?: string) =>
+  invoke<CodexPelicanBatch>('codex_pelican_fingerprint_stop_probe', {
+    batchId,
+    ...(itemId ? { itemId } : {}),
+  });
+
+export type MonitorStatus = 'normal' | 'pending' | 'suspect' | 'recovered' | 'failed' | 'unscored';
+
+export interface MonitorSettings {
+  accountId: string;
+  enabled: boolean;
+  intervalMinutes: number;
+  model: string;
+  effort: string;
+}
+
+export interface MonitorSchedule extends MonitorSettings {
+  nextAt: number;
+  checkedAt: number | null;
+  status: MonitorStatus | null;
+  confirmed: boolean;
+  firstWrong: number | null;
+  lastNormal: number | null;
+}
+
+export interface MonitorCheck {
+  id: number;
+  checkedAt: number;
+  status: MonitorStatus;
+  windowFrom: number | null;
+  windowTo: number | null;
+  model: string;
+  effort: string;
+  score: number | null;
+}
+
+export const monitorSchedules = () => invoke<MonitorSchedule[]>('codex_pelican_monitor_list');
+export const setMonitorSchedule = (settings: MonitorSettings) =>
+  invoke<MonitorSchedule>('codex_pelican_monitor_set', { settings });
+export const monitorHistory = (accountId: string, before?: number) =>
+  invoke<{ items: MonitorCheck[]; hasMore: boolean }>('codex_pelican_monitor_history', { accountId, before });

@@ -1,4 +1,5 @@
-import { hasPublishedRelease, UPDATER_ENABLED } from '../utils/distribution';
+import { defaultOrder, type CodexSwitchOrder } from '../components/codex/CodexSwitchRules';
+import { normalizeAntigravityRefreshMinutes } from '../utils/antigravityRefreshInterval';
 import type { AntigravityAutoSwitchFamilyConfig } from '../components/AntigravityAutoSwitchFamilySettings';
 import { readAntigravityDesktopSettings, type AntigravityDesktopSettings } from '../components/antigravity/AntigravityDesktopSettings';
 import {
@@ -8,7 +9,7 @@ import {
 } from '../services/antigravityWakeupStateService';
 import { resolveCodexAccountDisplayName } from "../utils/codexAccountDisplayName";
 import { ALL_CODEX_AUTO_REFRESH_PLAN_KEYS, sanitizeCodexAutoRefreshPlanKeys } from '../utils/codexAutoRefreshPlanScope';
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { startTransition, useState, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { open } from '@tauri-apps/plugin-dialog';
@@ -26,8 +27,8 @@ import {
 import { usePlatformRuntimeSupport } from '../hooks/usePlatformRuntimeSupport';
 import { useAntigravityQuotaCapsuleSyncStatus } from '../hooks/useAntigravityQuotaCapsuleSyncStatus';
 import { useAntigravityRuntimeTarget } from '../hooks/useAntigravityRuntimeTarget';
-import { usePlatformLayoutStore } from '../stores/usePlatformLayoutStore';
-import { useSideNavLayoutStore } from '../stores/useSideNavLayoutStore';
+import { useSideNavEntries } from '../components/layout/useSideNavEntries';
+import { platformSettingsOrderForMenu } from '../utils/platformSettingsOrder';
 import {
   type AutoSwitchAccountScopeMode,
   type AutoSwitchScopeAccount,
@@ -43,8 +44,7 @@ import {
   buildAccountTierFilterOptions,
 } from '../utils/accountFilters';
 import {
-  getUpdaterReleaseHighlightLines,
-  resolveUpdaterDownloadUrl,
+  prependUpdaterReleaseHighlights,
 } from '../utils/updaterReleaseNotes';
 import { applyReducedMotion } from '../utils/reducedMotion';
 import {
@@ -69,66 +69,18 @@ import {
   loadCurrentAccountRefreshMinutesMap,
   resolveCurrentAccountRefreshDescription,
   saveCurrentAccountRefreshMinutesMap,
-  loadAccountRefreshOverrides,
-  setAccountRefreshMinutes,
-  removeAccountRefreshOverride,
-  type AccountRefreshOverrides,
   refreshLimit,
 } from '../utils/currentAccountRefresh';
-import { useGitHubCopilotAccountStore } from '../stores/useGitHubCopilotAccountStore';
-import { useWindsurfAccountStore } from '../stores/useWindsurfAccountStore';
-import { useKiroAccountStore } from '../stores/useKiroAccountStore';
-import { useCursorAccountStore } from '../stores/useCursorAccountStore';
-import { useGrokAccountStore } from '../stores/useGrokAccountStore';
-import { useClaudeAccountStore } from '../stores/useClaudeAccountStore';
-import { useCodebuddyAccountStore } from '../stores/useCodebuddyAccountStore';
-import { useCodebuddyCnAccountStore } from '../stores/useCodebuddyCnAccountStore';
-import { useWorkbuddyAccountStore } from '../stores/useWorkbuddyAccountStore';
-import { useMinimaxCodeAccountStore } from '../stores/useMinimaxCodeAccountStore';
-import { useQoderAccountStore } from '../stores/useQoderAccountStore';
-import { useZcodeAccountStore } from '../stores/useZcodeAccountStore';
-import { useT3codeAccountStore } from '../stores/useT3codeAccountStore';
-import { useTraeAccountStore } from '../stores/useTraeAccountStore';
-import { useZedAccountStore } from '../stores/useZedAccountStore';
-import { getGitHubCopilotAccountDisplayEmail } from '../types/githubCopilot';
-import { getWindsurfAccountDisplayEmail } from '../types/windsurf';
-import { getKiroAccountDisplayEmail } from '../types/kiro';
-import { getCursorAccountDisplayEmail } from '../types/cursor';
-import { getGrokAccountDisplayEmail } from '../types/grok';
-import { getClaudeAccountDisplayEmail } from '../types/claude';
-import { getCodebuddyAccountDisplayEmail } from '../types/codebuddy';
-import { getWorkbuddyAccountDisplayEmail } from '../types/workbuddy';
-import { getMinimaxCodeAccountDisplayEmail } from '../types/minimaxCode';
-import { getQoderAccountDisplayEmail } from '../types/qoder';
-import { getZcodeAccountDisplayEmail } from '../types/zcode';
-import { getT3codeAccountDisplayEmail } from '../types/t3code';
-import {
-  getTraeAccountDisplayEmail,
-  getTraeAccountPlatformId,
-} from '../types/trae';
-import { getZedAccountDisplayEmail } from '../types/zed';
-import { ALL_PLATFORM_IDS, PlatformId } from '../types/platform';
-import { useEscClose } from '../hooks/useEscClose';
+import { AccountRefreshSettings } from '../components/AccountRefreshSettings';
+import { PlatformId } from '../types/platform';
 import './settings/Settings.css';
 import { RefreshCw } from 'lucide-react';
 import { SettingsPageView } from "./SettingsPageView";
 import { PlatformSettingsSection } from "./settings/PlatformSettingsSection";
+import { Switch } from '../components/ui/Switch';
 
 
 
-
-/** 网络配置类型 */
-interface NetworkConfig {
-  ws_enabled: boolean;
-  ws_port: number;
-  actual_port: number | null;
-  default_port: number;
-  report_enabled: boolean;
-  report_port: number;
-  report_actual_port: number | null;
-  report_default_port: number;
-  report_token: string;
-}
 
 interface DiagnosticsConfig {
   errorReportingEnabled: boolean;
@@ -232,6 +184,7 @@ interface GeneralConfig extends AntigravityDesktopSettings {
   codebuddy_auto_refresh_minutes: number;
   codebuddy_cn_auto_refresh_minutes: number;
   workbuddy_auto_refresh_minutes: number;
+  workbuddy_ai_auto_refresh_minutes: number;
   minimax_code_auto_refresh_minutes: number;
   qoder_auto_refresh_minutes: number;
   qoder_cn_auto_refresh_minutes: number;
@@ -261,7 +214,9 @@ interface GeneralConfig extends AntigravityDesktopSettings {
   zed_quota_alert_enabled: boolean;
   zed_quota_alert_threshold: number;
   workbuddy_quota_alert_enabled: boolean;
+  workbuddy_ai_quota_alert_enabled: boolean;
   workbuddy_quota_alert_threshold: number;
+  workbuddy_ai_quota_alert_threshold: number;
   minimax_code_quota_alert_enabled: boolean;
   minimax_code_quota_alert_threshold: number;
   opencode_sync_on_switch: boolean;
@@ -278,6 +233,7 @@ interface GeneralConfig extends AntigravityDesktopSettings {
   codex_hide_relay_quota?: boolean;
   top_right_ad_visible?: boolean;
   antigravity_dual_switch_no_restart_enabled: boolean;
+  antigravity_powertools_auto_sync?: boolean;
   auto_switch_claude_enabled?: boolean;
   auto_switch_claude_threshold?: number | null;
   auto_switch_antigravity_enabled?: boolean;
@@ -294,6 +250,7 @@ interface GeneralConfig extends AntigravityDesktopSettings {
   auto_switch_selected_account_ids?: string[];
   codex_auto_switch_enabled?: boolean;
   codex_auto_switch_while_running?: boolean;
+  codex_auto_switch_order?: CodexSwitchOrder;
   codex_auto_switch_primary_threshold?: number;
   codex_auto_switch_secondary_threshold?: number;
   codex_auto_switch_account_scope_mode?: string;
@@ -365,57 +322,13 @@ const AUTO_SWITCH_SCOPE_SELECTED_ACCOUNTS: AutoSwitchAccountScopeMode = 'selecte
 const SETTINGS_PAGE_CONFIG_UPDATE_SOURCE_PREFIX = 'settings-page';
 export type MenuBarQuotaPlatform = PlatformId | "claude_cli";
 
-const FALLBACK_PLATFORM_SETTINGS_ORDER: Record<PlatformId, number> = {
-  antigravity: 0,
-  antigravity_ide: 1,
-  gemini_desktop: 24,
-  codex: 2,
-  codex_api_service: 3,
-  claude_manager: 4,
-  'github-copilot': 5,
-  windsurf: 6,
-  kiro: 7,
-  cursor: 8,
-  grok: 9,
-  codebuddy: 10,
-  codebuddy_cn: 11,
-  qoder: 12,
-  // Fractional so the CN section sits right after Qoder without renumbering.
-  qoder_cn: 12.5,
-  zcode: 13,
-  t3code: 23,
-  orca: 23.5,
-  trae: 14,
-  trae_solo: 15,
-  trae_cn: 16,
-  trae_solo_cn: 17,
-  workbuddy: 18,
-  workbuddy_ai: 22,
-  zed: 19,
-  minimaxcode: 20,
-};
 type ConfigUpdatedEventDetail = {
   source?: string;
 };
-type UpdateCheckSource = 'auto' | 'manual';
-type UpdateCheckFinishedDetail = {
-  source: UpdateCheckSource;
-  status: 'has_update' | 'up_to_date' | 'failed';
-  currentVersion?: string;
-  latestVersion?: string;
-  error?: string;
-};
-
-type ReleaseHistorySectionKey = 'highlights' | 'added' | 'changed' | 'fixed' | 'removed';
-
 interface ReleaseHistoryItem {
   version: string;
   date: string;
-  highlights?: string[];
-  added: string[];
-  changed: string[];
-  fixed: string[];
-  removed: string[];
+  markdown: string;
 }
 
 const generateReportToken = () => {
@@ -475,9 +388,9 @@ export function useSettingsPageController() {
   const isMacOS = usePlatformRuntimeSupport('macos-only');
   const isWindows = usePlatformRuntimeSupport('windows-only');
   const isLinux = usePlatformRuntimeSupport('linux-only');
-  const sideNavLayoutMode = useSideNavLayoutStore((state) => state.mode);
-  const setSideNavLayoutMode = useSideNavLayoutStore((state) => state.setMode);
-  const [activeTab, setActiveTab] = useState<'general' | 'network' | 'data' | 'about'>('general');
+  const [activeTab, setActiveTab] = useState<
+    'general' | 'appearance' | 'platforms' | 'network' | 'data' | 'about'
+  >('general');
   const [availableTerminals, setAvailableTerminals] = useState<string[]>(['system']);
 
   useEffect(() => {
@@ -525,17 +438,11 @@ export function useSettingsPageController() {
     ];
   }, [isMacOS, isWindows, isLinux, availableTerminals, t]);
 
-  const orderedPlatformIds = usePlatformLayoutStore((state) => state.orderedPlatformIds);
-  const platformSettingsOrder = useMemo<Record<PlatformId, number>>(() => {
-    const next: Record<PlatformId, number> = { ...FALLBACK_PLATFORM_SETTINGS_ORDER };
-    let order = 0;
-    for (const id of orderedPlatformIds) {
-      if (!ALL_PLATFORM_IDS.includes(id)) continue;
-      next[id] = order;
-      order += 1;
-    }
-    return next;
-  }, [orderedPlatformIds]);
+  const { sidebarMenuEntries, moreMenuEntries } = useSideNavEntries();
+  const platformSettingsOrder = useMemo(
+    () => platformSettingsOrderForMenu(sidebarMenuEntries, moreMenuEntries),
+    [sidebarMenuEntries, moreMenuEntries],
+  );
 
   const languageOptions = [
     { value: 'zh-cn', label: '简体中文' },
@@ -589,7 +496,7 @@ export function useSettingsPageController() {
   const [webdavAllowedDomains, setWebdavAllowedDomains] = useState('');
   const [reducedMotionEnabled, setReducedMotionEnabled] = useState(false);
   const [uiScale, setUiScale] = useState('1');
-  const [autoRefresh, setAutoRefresh] = useState('5');
+  const [storedAutoRefresh, setAutoRefresh] = useState('5');
   const [codexAutoRefresh, setCodexAutoRefresh] = useState('10');
   const [codexAutoRefreshPlanTypes, setCodexAutoRefreshPlanTypes] = useState<string[]>([...ALL_CODEX_AUTO_REFRESH_PLAN_KEYS]);
   const [claudeAutoRefresh, setClaudeAutoRefresh] = useState('10');
@@ -675,6 +582,7 @@ export function useSettingsPageController() {
   const [codebuddyAutoRefresh, setCodebuddyAutoRefresh] = useState('10');
   const [codebuddyCnAutoRefresh, setCodebuddyCnAutoRefresh] = useState('10');
   const [workbuddyAutoRefresh, setWorkbuddyAutoRefresh] = useState('10');
+  const [workbuddyAiAutoRefresh, setWorkbuddyAiAutoRefresh] = useState('10');
   const [minimaxCodeAutoRefresh, setMinimaxCodeAutoRefresh] = useState('10');
   const [qoderAutoRefresh, setQoderAutoRefresh] = useState('10');
   const [qoderCnAutoRefresh, setQoderCnAutoRefresh] = useState('10');
@@ -693,12 +601,6 @@ export function useSettingsPageController() {
   const [currentAccountRefreshCustomMode, setCurrentAccountRefreshCustomMode] = useState<
     Record<CurrentAccountRefreshPlatform, boolean>
   >(() => buildDefaultCurrentAccountRefreshCustomModeMap());
-  const [accountOverrides, setAccountOverrides] = useState<AccountRefreshOverrides>(
-    loadAccountRefreshOverrides,
-  );
-  const [accountLevelRefreshCustomMode, setAccountLevelRefreshCustomMode] = useState<
-    Record<string, boolean>
-  >({});
   const [codebuddyQuotaAlertEnabled, setCodebuddyQuotaAlertEnabled] = useState(false);
   const [codebuddyQuotaAlertThreshold, setCodebuddyQuotaAlertThreshold] = useState('20');
   const [codebuddyCnQuotaAlertEnabled, setCodebuddyCnQuotaAlertEnabled] = useState(false);
@@ -718,12 +620,15 @@ export function useSettingsPageController() {
   const [zedQuotaAlertEnabled, setZedQuotaAlertEnabled] = useState(false);
   const [zedQuotaAlertThreshold, setZedQuotaAlertThreshold] = useState('20');
   const [workbuddyQuotaAlertEnabled, setWorkbuddyQuotaAlertEnabled] = useState(false);
+  const [workbuddyAiQuotaAlertEnabled, setWorkbuddyAiQuotaAlertEnabled] = useState(false);
   const [workbuddyQuotaAlertThreshold, setWorkbuddyQuotaAlertThreshold] = useState('20');
+  const [workbuddyAiQuotaAlertThreshold, setWorkbuddyAiQuotaAlertThreshold] = useState('20');
   const [minimaxCodeQuotaAlertEnabled, setMinimaxCodeQuotaAlertEnabled] = useState(false);
   const [minimaxCodeQuotaAlertThreshold, setMinimaxCodeQuotaAlertThreshold] = useState('20');
   const [codebuddyAutoRefreshCustomMode, setCodebuddyAutoRefreshCustomMode] = useState(false);
   const [codebuddyCnAutoRefreshCustomMode, setCodebuddyCnAutoRefreshCustomMode] = useState(false);
   const [workbuddyAutoRefreshCustomMode, setWorkbuddyAutoRefreshCustomMode] = useState(false);
+  const [workbuddyAiAutoRefreshCustomMode, setWorkbuddyAiAutoRefreshCustomMode] = useState(false);
   const [minimaxCodeAutoRefreshCustomMode, setMinimaxCodeAutoRefreshCustomMode] = useState(false);
   const [codebuddyQuotaAlertThresholdCustomMode, setCodebuddyQuotaAlertThresholdCustomMode] = useState(false);
   const [qoderAutoRefreshCustomMode, setQoderAutoRefreshCustomMode] = useState(false);
@@ -744,6 +649,7 @@ export function useSettingsPageController() {
   const [zedQuotaAlertThresholdCustomMode, setZedQuotaAlertThresholdCustomMode] = useState(false);
   const [codebuddyCnQuotaAlertThresholdCustomMode, setCodebuddyCnQuotaAlertThresholdCustomMode] = useState(false);
   const [workbuddyQuotaAlertThresholdCustomMode, setWorkbuddyQuotaAlertThresholdCustomMode] = useState(false);
+  const [workbuddyAiQuotaAlertThresholdCustomMode, setWorkbuddyAiQuotaAlertThresholdCustomMode] = useState(false);
   const [minimaxCodeQuotaAlertThresholdCustomMode, setMinimaxCodeQuotaAlertThresholdCustomMode] = useState(false);
   const [appPathResetDetectingTargets, setAppPathResetDetectingTargets] = useState<Set<AppPathTarget>>(new Set());
   const [claudeLaunchCandidates, setClaudeLaunchCandidates] = useState<ClaudeDesktopLaunchCandidate[]>([]);
@@ -773,6 +679,7 @@ export function useSettingsPageController() {
   const [codexHideRelayQuota, setCodexHideRelayQuota] = useState(false);
   const [topRightAdVisible, setTopRightAdVisible] = useState(true);
   const [antigravityDualSwitchNoRestartEnabled, setAntigravityDualSwitchNoRestartEnabled] = useState(false);
+  const [antigravityPowertoolsAutoSync, setAntigravityPowertoolsAutoSync] = useState(false);
   const [autoSwitchEnabled, setAutoSwitchEnabled] = useState(false);
   const [autoSwitchWeeklyResetFirst, setAutoSwitchWeeklyResetFirst] = useState(false);
   const [autoSwitchThreshold, setAutoSwitchThreshold] = useState('20');
@@ -787,6 +694,7 @@ export function useSettingsPageController() {
   const [autoSwitchSelectedAccountIds, setAutoSwitchSelectedAccountIds] = useState<string[]>([]);
   const [codexAutoSwitchEnabled, setCodexAutoSwitchEnabled] = useState(false);
   const [codexAutoSwitchWhileRunning, setCodexAutoSwitchWhileRunning] = useState(false);
+  const [codexSwitchOrder, setCodexSwitchOrder] = useState(defaultOrder);
   const [codexAutoSwitchAccountScopeMode, setCodexAutoSwitchAccountScopeMode] =
     useState<AutoSwitchAccountScopeMode>(AUTO_SWITCH_SCOPE_ALL_ACCOUNTS);
   const [codexAutoSwitchSelectedAccountIds, setCodexAutoSwitchSelectedAccountIds] = useState<
@@ -876,24 +784,10 @@ export function useSettingsPageController() {
   };
   
   const [appVersion, setAppVersion] = useState('');
-  const [updateChecking, setUpdateChecking] = useState(false);
-  const [updateCheckMessage, setUpdateCheckMessage] = useState<{
-    text: string;
-    tone?: 'error' | 'success';
-  } | null>(null);
   const [releaseHistoryOpen, setReleaseHistoryOpen] = useState(false);
   const [releaseHistoryLoading, setReleaseHistoryLoading] = useState(false);
   const [releaseHistoryError, setReleaseHistoryError] = useState('');
   const [releaseHistoryItems, setReleaseHistoryItems] = useState<ReleaseHistoryItem[]>([]);
-  const [autoInstall, setAutoInstall] = useState(false);
-  const [autoInstallLoaded, setAutoInstallLoaded] = useState(false);
-  const autoInstallTouchedRef = useRef(false);
-  const [updateRemindersEnabled, setUpdateRemindersEnabled] = useState(true);
-  const [updateRemindersLoaded, setUpdateRemindersLoaded] = useState(false);
-  const [updateSettingsLoadFailed, setUpdateSettingsLoadFailed] = useState(false);
-  const updateRemindersTouchedRef = useRef(false);
-  const updateSettingsSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
-  const updateSettingsSaveVersionRef = useRef(0);
   const [antigravityAccounts, setAntigravityAccounts] = useState<Account[]>([]);
   const [antigravityAccountGroups, setAntigravityAccountGroups] = useState<AccountGroup[]>([]);
   const [codexAccounts, setCodexAccounts] = useState<CodexAccount[]>([]);
@@ -939,7 +833,7 @@ export function useSettingsPageController() {
 
   useEffect(() => {
     let mounted = true;
-    if (activeTab === 'general') {
+    if (activeTab === 'general' || activeTab === 'platforms') {
       const load = <T,>(read: () => Promise<T>, apply: (items: T) => void) => {
         void read().then((items) => {
           if (mounted) apply(items);
@@ -956,84 +850,9 @@ export function useSettingsPageController() {
     };
   }, [activeTab]);
 
-  const loadUpdateSettings = async () => {
-    setUpdateSettingsLoadFailed(false);
-    try {
-      const settings = await invoke<{
-        auto_check: boolean;
-        last_check_time: number;
-        check_interval_hours: number;
-        auto_install?: boolean;
-        last_run_version?: string;
-        remind_on_update?: boolean;
-        skipped_version?: string;
-      }>('get_update_settings');
-      if (!autoInstallTouchedRef.current) {
-        setAutoInstall(Boolean(settings?.auto_install));
-      }
-      if (!updateRemindersTouchedRef.current) {
-        setUpdateRemindersEnabled(settings?.remind_on_update ?? true);
-      }
-      setAutoInstallLoaded(true);
-      setUpdateRemindersLoaded(true);
-    } catch (err) {
-      console.error('加载自动更新设置失败:', err);
-      setUpdateSettingsLoadFailed(true);
-    }
-  };
-
   useEffect(() => {
     getVersion().then(ver => setAppVersion(`v${ver}`));
-    // Load updater preferences before enabling their controls.
-    if (UPDATER_ENABLED) void loadUpdateSettings();
   }, []);
-
-  useEffect(() => {
-    const handleStarted = (event: Event) => {
-      const detail = (event as CustomEvent<{ source?: UpdateCheckSource }>).detail;
-      if (detail?.source !== 'manual') {
-        return;
-      }
-      setUpdateChecking(true);
-      setUpdateCheckMessage(null);
-    };
-
-    const handleFinished = (event: Event) => {
-      const detail = (event as CustomEvent<UpdateCheckFinishedDetail>).detail;
-      if (!detail || detail.source !== 'manual') {
-        return;
-      }
-
-      setUpdateChecking(false);
-
-      if (detail.status === 'up_to_date') {
-        const version = detail.latestVersion || detail.currentVersion;
-        const upToDateText = t('settings.about.upToDate');
-        setUpdateCheckMessage({
-          text: version ? `${upToDateText} v${version}` : upToDateText,
-          tone: 'success',
-        });
-        return;
-      }
-
-      if (detail.status === 'failed') {
-        setUpdateCheckMessage({
-          text: t('settings.about.checkFailed'),
-          tone: 'error',
-        });
-        return;
-      }
-
-      setUpdateCheckMessage(null);
-    };
-
-    window.addEventListener('update-check-started', handleStarted as EventListener);
-    window.addEventListener('update-check-finished', handleFinished as EventListener);
-    return () => {
-      window.removeEventListener('update-check-started', handleStarted as EventListener);
-      window.removeEventListener('update-check-finished', handleFinished as EventListener);
-    };
-  }, [t]);
 
   useEffect(() => {
     const handleFeatureUnlockChanged = (event: Event) => {
@@ -1071,31 +890,15 @@ export function useSettingsPageController() {
     };
   }, []);
   
-  // Network States
-  const [wsEnabled, setWsEnabled] = useState(true);
-  const [wsPort, setWsPort] = useState('19528');
-  const [actualPort, setActualPort] = useState<number | null>(null);
-  const [defaultPort, setDefaultPort] = useState(19528);
-  const [reportEnabled, setReportEnabled] = useState(false);
-  const [reportPort, setReportPort] = useState('18081');
-  const [reportActualPort, setReportActualPort] = useState<number | null>(null);
-  const [reportDefaultPort, setReportDefaultPort] = useState(18081);
-  const [reportToken, setReportToken] = useState('');
-  const [reportActiveToken, setReportActiveToken] = useState('');
-  const reportRawPreviewUrl = reportActualPort && reportActiveToken
-    ? `http://127.0.0.1:${reportActualPort}/report?token=${encodeURIComponent(reportActiveToken)}`
-    : '';
-  const reportRenderedPreviewUrl = reportRawPreviewUrl ? `${reportRawPreviewUrl}&render=true` : '';
-  const [needsRestart, setNeedsRestart] = useState(false);
-  const [networkSaving, setNetworkSaving] = useState(false);
-  
   // 检测配额重置任务状态
   const [hasActiveResetTasks, setHasActiveResetTasks] = useState(false);
+  const autoRefresh = hasActiveResetTasks
+    ? String(normalizeAntigravityRefreshMinutes(Number(storedAutoRefresh), true))
+    : storedAutoRefresh;
   
   // 加载配置
   useEffect(() => {
     loadGeneralConfig();
-    loadNetworkConfig();
     loadDiagnosticsConfig();
     loadGrokCliStatus();
   }, []);
@@ -1149,6 +952,7 @@ export function useSettingsPageController() {
       !codebuddyAutoRefresh.trim() ||
       !codebuddyCnAutoRefresh.trim() ||
       !workbuddyAutoRefresh.trim() ||
+      !workbuddyAiAutoRefresh.trim() ||
       !minimaxCodeAutoRefresh.trim() ||
       !qoderAutoRefresh.trim() ||
       !qoderCnAutoRefresh.trim() ||
@@ -1175,6 +979,7 @@ export function useSettingsPageController() {
     const codebuddyAutoRefreshNum = parseInt(codebuddyAutoRefresh, 10) || -1;
     const codebuddyCnAutoRefreshNum = parseInt(codebuddyCnAutoRefresh, 10) || -1;
     const workbuddyAutoRefreshNum = parseInt(workbuddyAutoRefresh, 10) || -1;
+    const workbuddyAiAutoRefreshNum = parseInt(workbuddyAiAutoRefresh, 10) || -1;
     const minimaxCodeAutoRefreshNum = parseInt(minimaxCodeAutoRefresh, 10) || -1;
     const qoderAutoRefreshNum = parseInt(qoderAutoRefresh, 10) || -1;
     const qoderCnAutoRefreshNum = parseInt(qoderCnAutoRefresh, 10) || -1;
@@ -1201,6 +1006,7 @@ export function useSettingsPageController() {
     const parsedCodebuddyQuotaAlertThreshold = Number.parseInt(codebuddyQuotaAlertThreshold, 10);
     const parsedCodebuddyCnQuotaAlertThreshold = Number.parseInt(codebuddyCnQuotaAlertThreshold, 10);
     const parsedWorkbuddyQuotaAlertThreshold = Number.parseInt(workbuddyQuotaAlertThreshold, 10);
+    const parsedWorkbuddyAiQuotaAlertThreshold = Number.parseInt(workbuddyAiQuotaAlertThreshold, 10);
     const parsedMinimaxCodeQuotaAlertThreshold = Number.parseInt(minimaxCodeQuotaAlertThreshold, 10);
     const parsedQoderQuotaAlertThreshold = Number.parseInt(qoderQuotaAlertThreshold, 10);
     const parsedQoderCnQuotaAlertThreshold = Number.parseInt(qoderCnQuotaAlertThreshold, 10);
@@ -1233,6 +1039,7 @@ export function useSettingsPageController() {
       codebuddy_auto_refresh_minutes: codebuddyAutoRefreshNum,
       codebuddy_cn_auto_refresh_minutes: codebuddyCnAutoRefreshNum,
       workbuddy_auto_refresh_minutes: workbuddyAutoRefreshNum,
+      workbuddy_ai_auto_refresh_minutes: workbuddyAiAutoRefreshNum,
       minimax_code_auto_refresh_minutes: minimaxCodeAutoRefreshNum,
       qoder_auto_refresh_minutes: qoderAutoRefreshNum,
       qoder_cn_auto_refresh_minutes: qoderCnAutoRefreshNum,
@@ -1322,6 +1129,7 @@ export function useSettingsPageController() {
       codex_hide_relay_quota: codexHideRelayQuota,
       top_right_ad_visible: topRightAdVisible,
       antigravity_dual_switch_no_restart_enabled: antigravityDualSwitchNoRestartEnabled,
+      antigravity_powertools_auto_sync: antigravityPowertoolsAutoSync,
       ...agFamilySettings,
       auto_switch_enabled: autoSwitchEnabled,
       auto_switch_weekly_reset_first: autoSwitchWeeklyResetFirst,
@@ -1339,6 +1147,7 @@ export function useSettingsPageController() {
       auto_switch_selected_account_ids: autoSwitchSelectedAccountIds,
       codex_auto_switch_account_scope_mode: codexAutoSwitchAccountScopeMode,
       codex_auto_switch_while_running: codexAutoSwitchWhileRunning,
+      codex_auto_switch_order: codexSwitchOrder,
       codex_auto_switch_selected_account_ids: codexAutoSwitchSelectedAccountIds,
       quota_alert_enabled: quotaAlertEnabled,
       quota_alert_threshold: Number.isNaN(parsedQuotaAlertThreshold)
@@ -1376,9 +1185,13 @@ export function useSettingsPageController() {
         ? 20
         : parsedCodebuddyCnQuotaAlertThreshold,
       workbuddy_quota_alert_enabled: workbuddyQuotaAlertEnabled,
+      workbuddy_ai_quota_alert_enabled: workbuddyAiQuotaAlertEnabled,
       workbuddy_quota_alert_threshold: Number.isNaN(parsedWorkbuddyQuotaAlertThreshold)
         ? 20
         : parsedWorkbuddyQuotaAlertThreshold,
+      workbuddy_ai_quota_alert_threshold: Number.isNaN(parsedWorkbuddyAiQuotaAlertThreshold)
+        ? 20
+        : parsedWorkbuddyAiQuotaAlertThreshold,
       minimax_code_quota_alert_enabled: minimaxCodeQuotaAlertEnabled,
       minimax_code_quota_alert_threshold: Number.isNaN(parsedMinimaxCodeQuotaAlertThreshold)
         ? 20
@@ -1482,7 +1295,7 @@ export function useSettingsPageController() {
           defaultGeneralSaveCoordinator.setPersistedPayload(confirmed);
           console.error('保存通用配置失败:', err);
           const message = String(err) === 'common.configSaveTimeout' ? t('common.configSaveTimeout') : String(err);
-          alert(`${t('settings.network.saveFailed').replace('{error}', message)}`);
+          alert(t('settings.network.saveFailed', { error: message }));
           if (
             mountedRef.current &&
             defaultGeneralSaveCoordinator.isLatest(operation) &&
@@ -1533,6 +1346,7 @@ export function useSettingsPageController() {
     traeSoloCnAutoRefresh,
     zedAutoRefresh,
     workbuddyAutoRefresh,
+    workbuddyAiAutoRefresh,
     minimaxCodeAutoRefresh,
     qoderAutoRefresh,
     qoderCnAutoRefresh,
@@ -1622,6 +1436,7 @@ export function useSettingsPageController() {
     codexHideRelayQuota,
     topRightAdVisible,
     antigravityDualSwitchNoRestartEnabled,
+    antigravityPowertoolsAutoSync,
     autoSwitchEnabled,
     autoSwitchWeeklyResetFirst,
     autoSwitchThreshold,
@@ -1635,6 +1450,7 @@ export function useSettingsPageController() {
     autoSwitchSelectedAccountIds,
     codexAutoSwitchAccountScopeMode,
     codexAutoSwitchWhileRunning,
+    codexSwitchOrder,
     codexAutoSwitchSelectedAccountIds,
     quotaAlertEnabled,
     quotaAlertThreshold,
@@ -1657,7 +1473,9 @@ export function useSettingsPageController() {
     codebuddyCnQuotaAlertEnabled,
     codebuddyCnQuotaAlertThreshold,
     workbuddyQuotaAlertEnabled,
+    workbuddyAiQuotaAlertEnabled,
     workbuddyQuotaAlertThreshold,
+    workbuddyAiQuotaAlertThreshold,
     minimaxCodeQuotaAlertEnabled,
     minimaxCodeQuotaAlertThreshold,
     qoderQuotaAlertEnabled,
@@ -1692,7 +1510,6 @@ export function useSettingsPageController() {
         }
         return next;
       });
-      setAccountOverrides(loadAccountRefreshOverrides());
     };
     window.addEventListener(CURRENT_ACCOUNT_REFRESH_PREFERENCES_CHANGED_EVENT, reload);
     return () => window.removeEventListener(CURRENT_ACCOUNT_REFRESH_PREFERENCES_CHANGED_EVENT, reload);
@@ -1727,53 +1544,16 @@ export function useSettingsPageController() {
     };
   }, [configUpdateSource, language]);
 
-  // Serialize updater preference saves so the two toggles cannot overwrite each other.
-  useEffect(() => {
-    if (!UPDATER_ENABLED || !autoInstallLoaded || !updateRemindersLoaded) {
-      return;
-    }
-
-    const saveVersion = updateSettingsSaveVersionRef.current + 1;
-    updateSettingsSaveVersionRef.current = saveVersion;
-    const operation = updateSettingsSaveQueueRef.current.then(async () => {
-      await invoke('patch_update_settings', {
-        autoInstall,
-        remindOnUpdate: updateRemindersEnabled,
-      });
-      window.dispatchEvent(
-        new CustomEvent('update-reminder-changed', {
-          detail: { enabled: updateRemindersEnabled },
-        }),
-      );
-    }).catch(async (error: unknown) => {
-      console.error('Failed to save update settings:', error);
-      if (saveVersion !== updateSettingsSaveVersionRef.current) {
-        return;
-      }
-      try {
-        const settings = await invoke<{
-          auto_install?: boolean;
-          remind_on_update?: boolean;
-        }>('get_update_settings');
-        setAutoInstall(Boolean(settings.auto_install));
-        setUpdateRemindersEnabled(settings.remind_on_update ?? true);
-      } catch (reloadError) {
-        console.error('Failed to reload update settings:', reloadError);
-      }
-    });
-    updateSettingsSaveQueueRef.current = operation;
-  }, [
-    autoInstall,
-    autoInstallLoaded,
-    updateRemindersEnabled,
-    updateRemindersLoaded,
-  ]);
-
   useEffect(() => {
     let disposed = false;
+    let revision = 0;
     const checkResetTasks = () => {
+      const current = ++revision;
       void loadAntigravityWakeupState().then((state) => {
-        if (!disposed) setHasActiveResetTasks(hasActiveWakeupQuotaReset(state));
+        if (disposed || current !== revision) return;
+        const active = hasActiveWakeupQuotaReset(state);
+        setHasActiveResetTasks(active);
+        if (active) setAutoRefreshCustomMode(false);
       }).catch((error) => console.error('检测配额重置任务失败:', error));
     };
     checkResetTasks();
@@ -1940,6 +1720,7 @@ export function useSettingsPageController() {
       setCodebuddyAutoRefresh(String(config.codebuddy_auto_refresh_minutes ?? 10));
       setCodebuddyCnAutoRefresh(String(config.codebuddy_cn_auto_refresh_minutes ?? 10));
       setWorkbuddyAutoRefresh(String(config.workbuddy_auto_refresh_minutes ?? 10));
+      setWorkbuddyAiAutoRefresh(String(config.workbuddy_ai_auto_refresh_minutes ?? 10));
       setMinimaxCodeAutoRefresh(String(config.minimax_code_auto_refresh_minutes ?? 10));
       setQoderAutoRefresh(String(config.qoder_auto_refresh_minutes ?? 10));
       setQoderCnAutoRefresh(String(config.qoder_cn_auto_refresh_minutes ?? 10));
@@ -1958,7 +1739,9 @@ export function useSettingsPageController() {
       setCodebuddyCnQuotaAlertEnabled(config.codebuddy_cn_quota_alert_enabled ?? false);
       setCodebuddyCnQuotaAlertThreshold(String(config.codebuddy_cn_quota_alert_threshold ?? 20));
       setWorkbuddyQuotaAlertEnabled(config.workbuddy_quota_alert_enabled ?? false);
+      setWorkbuddyAiQuotaAlertEnabled(config.workbuddy_ai_quota_alert_enabled ?? false);
       setWorkbuddyQuotaAlertThreshold(String(config.workbuddy_quota_alert_threshold ?? 20));
+      setWorkbuddyAiQuotaAlertThreshold(String(config.workbuddy_ai_quota_alert_threshold ?? 20));
       setMinimaxCodeQuotaAlertEnabled(config.minimax_code_quota_alert_enabled ?? false);
       setMinimaxCodeQuotaAlertThreshold(String(config.minimax_code_quota_alert_threshold ?? 20));
       setQoderQuotaAlertEnabled(config.qoder_quota_alert_enabled ?? false);
@@ -1994,6 +1777,7 @@ export function useSettingsPageController() {
       setAntigravityDualSwitchNoRestartEnabled(
         config.antigravity_dual_switch_no_restart_enabled ?? false
       );
+      setAntigravityPowertoolsAutoSync(config.antigravity_powertools_auto_sync ?? false);
       setAgFamilySettings({
         auto_switch_claude_enabled: config.auto_switch_claude_enabled ?? true,
         auto_switch_claude_threshold: config.auto_switch_claude_threshold ?? null,
@@ -2014,6 +1798,7 @@ export function useSettingsPageController() {
       setAutoSwitchSelectedAccountIds(config.auto_switch_selected_account_ids ?? []);
       setCodexAutoSwitchEnabled(config.codex_auto_switch_enabled ?? false);
       setCodexAutoSwitchWhileRunning(config.codex_auto_switch_while_running ?? false);
+      setCodexSwitchOrder(config.codex_auto_switch_order ?? defaultOrder);
       setCodexAutoSwitchAccountScopeMode(
         normalizeAutoSwitchAccountScopeMode(config.codex_auto_switch_account_scope_mode),
       );
@@ -2050,6 +1835,7 @@ export function useSettingsPageController() {
       setCodebuddyAutoRefreshCustomMode(false);
       setCodebuddyCnAutoRefreshCustomMode(false);
       setWorkbuddyAutoRefreshCustomMode(false);
+      setWorkbuddyAiAutoRefreshCustomMode(false);
       setQoderAutoRefreshCustomMode(false);
       setQoderCnAutoRefreshCustomMode(false);
       setZcodeAutoRefreshCustomMode(false);
@@ -2069,6 +1855,7 @@ export function useSettingsPageController() {
       setCodebuddyQuotaAlertThresholdCustomMode(false);
       setCodebuddyCnQuotaAlertThresholdCustomMode(false);
       setWorkbuddyQuotaAlertThresholdCustomMode(false);
+      setWorkbuddyAiQuotaAlertThresholdCustomMode(false);
       setQoderQuotaAlertThresholdCustomMode(false);
       setQoderCnQuotaAlertThresholdCustomMode(false);
       setTraeQuotaAlertThresholdCustomMode(false);
@@ -2098,25 +1885,6 @@ export function useSettingsPageController() {
       }
       generalConfigLoadInFlightRef.current = false;
       reloadGeneralConfigWhenIdle();
-    }
-  };
-
-  const loadNetworkConfig = async () => {
-    try {
-      const config = await invoke<NetworkConfig>('get_network_config');
-      setWsEnabled(config.ws_enabled);
-      setWsPort(String(config.ws_port));
-      setActualPort(config.actual_port);
-      setDefaultPort(config.default_port);
-      setReportEnabled(config.report_enabled);
-      setReportPort(String(config.report_port));
-      setReportActualPort(config.report_actual_port);
-      setReportDefaultPort(config.report_default_port);
-      setReportToken(config.report_token || '');
-      setReportActiveToken(config.report_enabled ? config.report_token.trim() : '');
-      setNeedsRestart(false);
-    } catch (err) {
-      console.error('加载网络配置失败:', err);
     }
   };
 
@@ -2177,48 +1945,6 @@ export function useSettingsPageController() {
     }
   };
   
-  // 保存网络配置
-  const handleSaveNetworkConfig = async () => {
-    setNetworkSaving(true);
-    try {
-      const portNum = parseInt(wsPort, 10) || defaultPort;
-      const reportPortNum = parseInt(reportPort, 10) || reportDefaultPort;
-      const normalizedToken = reportToken.trim();
-
-      if (reportEnabled && !normalizedToken) {
-        alert(t('settings.network.reportTokenRequired'));
-        return;
-      }
-      const result = await invoke<{
-        needsRestart: boolean;
-        reportActualPort: number | null;
-        reportError: string | null;
-      }>('save_network_config', {
-        wsEnabled,
-        wsPort: portNum,
-        reportEnabled,
-        reportPort: reportPortNum,
-        reportToken: normalizedToken,
-      });
-      
-      setReportActualPort(result.reportActualPort);
-      setReportActiveToken(reportEnabled ? normalizedToken : '');
-      if (result.needsRestart) setNeedsRestart(true);
-      if (result.reportError) {
-        alert(t('settings.network.reportApplyFailed', { error: result.reportError }));
-      } else if (result.needsRestart) {
-        alert(t('settings.network.saveSuccessRestart'));
-      } else {
-        alert(t('settings.network.saveSuccess'));
-      }
-    } catch (err) {
-      const message = String(err) === 'common.configSaveTimeout' ? t('common.configSaveTimeout') : String(err);
-      alert(t('settings.network.saveFailed').replace('{error}', message));
-    } finally {
-      setNetworkSaving(false);
-    }
-  };
-
   const openLink = (url: string) => {
     openUrl(url);
   };
@@ -2643,6 +2369,8 @@ export function useSettingsPageController() {
         return parseRefresh(codebuddyAutoRefresh) > 0;
       case 'codebuddy_cn':
         return parseRefresh(codebuddyCnAutoRefresh) > 0;
+      case 'workbuddy_ai':
+        return parseRefresh(workbuddyAiAutoRefresh) > 0;
       case 'workbuddy':
         return parseRefresh(workbuddyAutoRefresh) > 0;
       case 'minimaxcode':
@@ -2761,241 +2489,10 @@ export function useSettingsPageController() {
     );
   };
 
-  const getAccountsForPlatform = (
-    platform: CurrentAccountRefreshPlatform,
-  ): Array<{ id: string; email: string; displayLabel?: string }> => {
-    const getProviderAccounts = <T extends { id: string; email?: string | null }>(
-      store: { getState: () => { accounts: T[] } },
-      getDisplayEmail: (account: T) => string,
-    ): Array<{ id: string; email: string }> =>
-      store.getState().accounts.map((a) => ({
-        id: a.id,
-        email: getDisplayEmail(a),
-      }));
-    const getTraeAccounts = (target: TraeAppPathTarget) =>
-      useTraeAccountStore
-        .getState()
-        .accounts.filter((account) => getTraeAccountPlatformId(account) === target)
-        .map((account) => ({
-          id: account.id,
-          email: account.email || getTraeAccountDisplayEmail(account),
-        }));
-
-    switch (platform) {
-      case 'antigravity':
-        return antigravityAccounts.map((a) => ({ id: a.id, email: a.email }));
-      case 'codex':
-        return codexAccounts.map((a) => ({ id: a.id, email: a.email, displayLabel: resolveCodexAccountDisplayName(a, t("common.apiKeyAccount")) }));
-      case 'claude':
-        return getProviderAccounts(useClaudeAccountStore, getClaudeAccountDisplayEmail);
-      case 'ghcp':
-        return getProviderAccounts(useGitHubCopilotAccountStore, getGitHubCopilotAccountDisplayEmail);
-      case 'windsurf':
-        return getProviderAccounts(useWindsurfAccountStore, getWindsurfAccountDisplayEmail);
-      case 'kiro':
-        return getProviderAccounts(useKiroAccountStore, getKiroAccountDisplayEmail);
-      case 'cursor':
-        return getProviderAccounts(useCursorAccountStore, getCursorAccountDisplayEmail);
-      case 'grok':
-        return getProviderAccounts(useGrokAccountStore, getGrokAccountDisplayEmail);
-      case 'codebuddy':
-        return getProviderAccounts(useCodebuddyAccountStore, getCodebuddyAccountDisplayEmail);
-      case 'codebuddy_cn':
-        return getProviderAccounts(useCodebuddyCnAccountStore, getCodebuddyAccountDisplayEmail);
-      case 'workbuddy':
-        return getProviderAccounts(useWorkbuddyAccountStore, getWorkbuddyAccountDisplayEmail);
-      case 'minimaxcode':
-        return getProviderAccounts(useMinimaxCodeAccountStore, getMinimaxCodeAccountDisplayEmail);
-      case 'qoder':
-        return getProviderAccounts(useQoderAccountStore, getQoderAccountDisplayEmail);
-      case 'zcode':
-        return getProviderAccounts(useZcodeAccountStore, getZcodeAccountDisplayEmail);
-      case 't3code':
-        return getProviderAccounts(useT3codeAccountStore, getT3codeAccountDisplayEmail);
-      case 'trae':
-        return getTraeAccounts('trae');
-      case 'trae_solo':
-        return getTraeAccounts('trae_solo');
-      case 'trae_cn':
-        return getTraeAccounts('trae_cn');
-      case 'trae_solo_cn':
-        return getTraeAccounts('trae_solo_cn');
-      case 'zed':
-        return getProviderAccounts(useZedAccountStore, getZedAccountDisplayEmail);
-      default:
-        return [];
-    }
-  };
-
-  const handleAccountOverrideChange = (
-    platform: CurrentAccountRefreshPlatform,
-    email: string,
-    value: string,
-  ) => {
-    if (value === 'inherit') {
-      removeAccountRefreshOverride(platform, email);
-      setAccountLevelRefreshCustomMode((prev) => {
-        const next = { ...prev };
-        delete next[`${platform}:${email}`];
-        return next;
-      });
-    } else if (value === 'custom') {
-      setAccountLevelRefreshCustomMode((prev) => ({
-        ...prev,
-        [`${platform}:${email}`]: true,
-      }));
-      const currentValue = accountOverrides[platform]?.[email];
-      if (currentValue !== undefined) {
-        setAccountRefreshMinutes(platform, email, currentValue);
-      } else {
-        setAccountRefreshMinutes(platform, email, 1);
-      }
-    } else {
-      setAccountRefreshMinutes(platform, email, Number(value));
-      setAccountLevelRefreshCustomMode((prev) => {
-        const next = { ...prev };
-        delete next[`${platform}:${email}`];
-        return next;
-      });
-    }
-    setAccountOverrides(loadAccountRefreshOverrides());
-    dispatchSettingsConfigUpdated(configUpdateSource);
-  };
-
-  const renderAccountLevelRefreshConfig = (platform: CurrentAccountRefreshPlatform) => {
-    const accounts = getAccountsForPlatform(platform);
-    if (accounts.length === 0) {
-      return null;
-    }
-
-    const platformOverrides = accountOverrides[platform] ?? {};
-    const hasAnyOverride = Object.keys(platformOverrides).length > 0;
-
-    return (
-      <div className="settings-row">
-        <div className="row-label">
-          <div className="row-title">
-            {t('settings.general.accountLevelRefreshTitle')}
-          </div>
-          <div className="row-desc">
-            {t('settings.general.accountLevelRefreshDesc')}
-          </div>
-        </div>
-        <div className="row-control">
-          <details>
-            <summary style={{ cursor: 'pointer', fontSize: '13px', color: 'var(--text-secondary)' }}>
-              {hasAnyOverride
-                ? t('settings.general.accountLevelRefreshSummaryActive', {
-                    count: Object.keys(platformOverrides).length,
-                  })
-                : t('settings.general.accountLevelRefreshSummary')}
-            </summary>
-            <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              {accounts.map((account) => {
-                const overrideValue = platformOverrides[account.email];
-                const isCustomMode = accountLevelRefreshCustomMode[`${platform}:${account.email}`];
-                const isPreset = overrideValue !== undefined && [1, 2, 5, 10, 15, -1].includes(overrideValue);
-                const selectValue = isCustomMode
-                  ? 'custom'
-                  : (overrideValue !== undefined ? String(overrideValue) : 'inherit');
-                return (
-                  <div
-                    key={account.id}
-                    style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
-                  >
-                    <span
-                      style={{
-                        flex: 1,
-                        fontSize: '13px',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}
-                      title={account.displayLabel || account.email}
-                    >
-                      {account.displayLabel || account.email}
-                    </span>
-                    {isCustomMode ? (
-                      <div className="settings-inline-input" style={{ minWidth: '100px', width: 'auto' }}>
-                        <input
-                          type="number"
-                          min={1}
-                          max={999}
-                          className="settings-select settings-select--input-mode settings-select--with-unit"
-                          value={overrideValue !== undefined ? String(overrideValue) : '1'}
-                          placeholder={t('quickSettings.inputMinutes', '输入分钟数')}
-                          onChange={(e) => {
-                            const sanitized = sanitizeNumberInput(e.target.value);
-                            if (sanitized) {
-                              setAccountRefreshMinutes(platform, account.email, Number(sanitized));
-                              setAccountOverrides(loadAccountRefreshOverrides());
-                            }
-                          }}
-                          onBlur={() => {
-                            const currentValue = overrideValue !== undefined ? String(overrideValue) : '1';
-                            const normalized = normalizeNumberInput(currentValue, 1, 999);
-                            setAccountRefreshMinutes(platform, account.email, Number(normalized));
-                            setAccountOverrides(loadAccountRefreshOverrides());
-                            setAccountLevelRefreshCustomMode((prev) => {
-                              const next = { ...prev };
-                              delete next[`${platform}:${account.email}`];
-                              return next;
-                            });
-                            dispatchSettingsConfigUpdated(configUpdateSource);
-                          }}
-                          onKeyDown={(event) => {
-                            if (event.key === 'Enter') {
-                              event.preventDefault();
-                              const currentValue = overrideValue !== undefined ? String(overrideValue) : '1';
-                              const normalized = normalizeNumberInput(currentValue, 1, 999);
-                              setAccountRefreshMinutes(platform, account.email, Number(normalized));
-                              setAccountOverrides(loadAccountRefreshOverrides());
-                              setAccountLevelRefreshCustomMode((prev) => {
-                                const next = { ...prev };
-                                delete next[`${platform}:${account.email}`];
-                                return next;
-                              });
-                              dispatchSettingsConfigUpdated(configUpdateSource);
-                            }
-                          }}
-                        />
-                        <span className="settings-input-unit">{t('settings.general.minutes')}</span>
-                      </div>
-                    ) : (
-                      <SettingsDropdown
-                        className="settings-dropdown--compact"
-                        value={selectValue}
-                        ariaLabel={account.email}
-                        onChange={(nextValue) =>
-                          handleAccountOverrideChange(platform, account.email, nextValue)
-                        }
-                        options={[
-                          { value: 'inherit', label: t('settings.general.accountLevelRefreshInherit') },
-                          { value: '-1', label: t('settings.general.autoRefreshDisabled', '禁用') },
-                          { value: '1', label: `1 ${t('settings.general.minutes')}` },
-                          { value: '2', label: `2 ${t('settings.general.minutes')}` },
-                          { value: '5', label: `5 ${t('settings.general.minutes')}` },
-                          { value: '10', label: `10 ${t('settings.general.minutes')}` },
-                          { value: '15', label: `15 ${t('settings.general.minutes')}` },
-                          ...(!isPreset && overrideValue !== undefined && overrideValue > 0
-                            ? [{
-                                value: String(overrideValue),
-                                label: `${overrideValue} ${t('settings.general.minutes')}`,
-                              }]
-                            : []),
-                          { value: 'custom', label: t('settings.general.autoRefreshCustom', '自定义') },
-                        ]}
-                      />
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </details>
-        </div>
-      </div>
-    );
-  };
+  const renderAccountLevelRefreshConfig = (platform: CurrentAccountRefreshPlatform) => (
+    <AccountRefreshSettings key={platform} platform={platform}
+      antigravityAccounts={antigravityAccounts} codexAccounts={codexAccounts} />
+  );
 
   const renderPlatformAutoRefreshRow = ({
     title,
@@ -3088,18 +2585,15 @@ export function useSettingsPageController() {
           </div>
         </div>
         <div className="row-control">
-          <label className="switch">
-            <input
-              type="checkbox"
-              checked={enabled}
-              onChange={(event) => setEnabled(event.target.checked)}
-            />
-            <span className="slider"></span>
-          </label>
+          <Switch
+            aria-label={t('quickSettings.quotaAlert.enable')}
+            checked={enabled}
+            onChange={(event) => setEnabled(event.target.checked)}
+          />
         </div>
       </div>
       {enabled && (
-        <div className="settings-row" style={{ animation: 'fadeUp 0.3s ease both' }}>
+        <div className="settings-row anim-fade-up">
           <div className="row-label">
             <div className="row-title">{t('quickSettings.quotaAlert.threshold', '预警阈值')}</div>
             <div className="row-desc">
@@ -3167,14 +2661,11 @@ export function useSettingsPageController() {
         </div>
       </div>
       <div className="row-control">
-        <label className="switch">
-          <input
-            type="checkbox"
-            checked={enabled}
-            onChange={(event) => setEnabled(event.target.checked)}
-          />
-          <span className="slider"></span>
-        </label>
+        <Switch
+          aria-label={t('common.sessionSharing.title', { platform })}
+          checked={enabled}
+          onChange={(event) => setEnabled(event.target.checked)}
+        />
       </div>
     </div>
   );
@@ -3182,8 +2673,8 @@ export function useSettingsPageController() {
   const renderTraeVariantSettingsGroup = ({
     target,
     order,
-    titleKey,
-    titleDefault,
+    active = true,
+    keepMounted = false,
     appPathTitleKey,
     appPathTitleDefault,
     autoRefresh,
@@ -3201,8 +2692,8 @@ export function useSettingsPageController() {
   }: {
     target: TraeAppPathTarget;
     order: number;
-    titleKey: string;
-    titleDefault: string;
+    active?: boolean;
+    keepMounted?: boolean;
     appPathTitleKey: string;
     appPathTitleDefault: string;
     autoRefresh: string;
@@ -3221,8 +2712,7 @@ export function useSettingsPageController() {
     const displayName = getTraeAppDisplayName(target);
 
     return (
-      <PlatformSettingsSection platformId={target} order={order}>
-        <div className="group-title">{t(titleKey, titleDefault)}</div>
+      <PlatformSettingsSection platformId={target} order={order} active={active} keepMounted={keepMounted}>
         <div className="settings-group">
           {renderPlatformAutoRefreshRow({
             title: t('settings.general.platformAutoRefresh', {
@@ -3262,6 +2752,7 @@ export function useSettingsPageController() {
   const codebuddyAutoRefreshIsPreset = REFRESH_PRESET_VALUES.includes(codebuddyAutoRefresh);
   const codebuddyCnAutoRefreshIsPreset = REFRESH_PRESET_VALUES.includes(codebuddyCnAutoRefresh);
   const workbuddyAutoRefreshIsPreset = REFRESH_PRESET_VALUES.includes(workbuddyAutoRefresh);
+  const workbuddyAiAutoRefreshIsPreset = REFRESH_PRESET_VALUES.includes(workbuddyAiAutoRefresh);
   const minimaxCodeAutoRefreshIsPreset = REFRESH_PRESET_VALUES.includes(minimaxCodeAutoRefresh);
   const qoderAutoRefreshIsPreset = REFRESH_PRESET_VALUES.includes(qoderAutoRefresh);
   const qoderCnAutoRefreshIsPreset = REFRESH_PRESET_VALUES.includes(qoderCnAutoRefresh);
@@ -3284,6 +2775,7 @@ export function useSettingsPageController() {
   const codebuddyQuotaAlertThresholdIsPreset = THRESHOLD_PRESET_VALUES.includes(codebuddyQuotaAlertThreshold);
   const codebuddyCnQuotaAlertThresholdIsPreset = THRESHOLD_PRESET_VALUES.includes(codebuddyCnQuotaAlertThreshold);
   const workbuddyQuotaAlertThresholdIsPreset = THRESHOLD_PRESET_VALUES.includes(workbuddyQuotaAlertThreshold);
+  const workbuddyAiQuotaAlertThresholdIsPreset = THRESHOLD_PRESET_VALUES.includes(workbuddyAiQuotaAlertThreshold);
   const minimaxCodeQuotaAlertThresholdIsPreset = THRESHOLD_PRESET_VALUES.includes(minimaxCodeQuotaAlertThreshold);
   const qoderQuotaAlertThresholdIsPreset = THRESHOLD_PRESET_VALUES.includes(qoderQuotaAlertThreshold);
   const qoderCnQuotaAlertThresholdIsPreset = THRESHOLD_PRESET_VALUES.includes(qoderCnQuotaAlertThreshold);
@@ -3294,30 +2786,6 @@ export function useSettingsPageController() {
   const zedQuotaAlertThresholdIsPreset = THRESHOLD_PRESET_VALUES.includes(zedQuotaAlertThreshold);
   const cursorQuotaAlertThresholdIsPreset = THRESHOLD_PRESET_VALUES.includes(cursorQuotaAlertThreshold);
   // 检查更新
-  const handleCheckUpdate = () => {
-    if (updateChecking) {
-      return;
-    }
-    window.dispatchEvent(
-      new CustomEvent('update-check-requested', {
-        detail: { source: 'manual' as UpdateCheckSource },
-      }),
-    );
-  };
-
-  const releaseHistorySections = useMemo<
-    Array<{ key: ReleaseHistorySectionKey; label: string }>
-  >(
-    () => [
-      { key: 'highlights', label: t('settings.about.releaseHistorySectionHighlights', '重要更新') },
-      { key: 'added', label: t('settings.about.releaseHistorySectionAdded', '新增') },
-      { key: 'changed', label: t('settings.about.releaseHistorySectionChanged', '变更') },
-      { key: 'fixed', label: t('settings.about.releaseHistorySectionFixed', '修复') },
-      { key: 'removed', label: t('settings.about.releaseHistorySectionRemoved', '移除') },
-    ],
-    [t],
-  );
-
   const loadReleaseHistory = async () => {
     setReleaseHistoryLoading(true);
     setReleaseHistoryError('');
@@ -3330,7 +2798,7 @@ export function useSettingsPageController() {
         Array.isArray(items)
           ? items.map((item) => ({
               ...item,
-              highlights: getUpdaterReleaseHighlightLines(item.version, language),
+              markdown: prependUpdaterReleaseHighlights(item.version, item.markdown, language),
             }))
           : [],
       );
@@ -3341,7 +2809,8 @@ export function useSettingsPageController() {
         error instanceof Error ? error.message : String(error || ''),
       );
     } finally {
-      setReleaseHistoryLoading(false);
+      // Keep close and scroll interactions responsive while mounting the history cards.
+      startTransition(() => setReleaseHistoryLoading(false));
     }
   };
 
@@ -3354,7 +2823,6 @@ export function useSettingsPageController() {
     setReleaseHistoryOpen(false);
   };
 
-  useEscClose(releaseHistoryOpen, handleCloseReleaseHistory);
 
   const openMenuBarQuotaModal = (mode: 'enable' | 'edit') => {
     setMenuBarQuotaDraftLayout(menuBarQuotaLayout);
@@ -3378,32 +2846,6 @@ export function useSettingsPageController() {
     setMenuBarQuotaModalOpen(false);
   };
 
-  useEscClose(menuBarQuotaModalOpen, handleCloseMenuBarQuotaModal);
-
-  const handleDownloadReleaseVersion = async (version: string) => {
-    const targetVersion = String(version || '').trim();
-    if (!hasPublishedRelease(targetVersion)) {
-      return;
-    }
-
-    const releaseUrl = resolveUpdaterDownloadUrl(targetVersion);
-    try {
-      await openUrl(releaseUrl);
-    } catch {
-      window.open(releaseUrl, '_blank', 'noopener,noreferrer');
-    }
-  };
-
-  const renderReleaseHistoryLine = (line: string) => {
-    const parts = line.split(/\*\*(.*?)\*\*/g);
-    return parts.map((part, index) =>
-      index % 2 === 1 ? (
-        <strong key={index}>{part}</strong>
-      ) : (
-        <span key={index}>{part}</span>
-      ),
-    );
-  };
 
   const triggerUnlockFireworks = () => {
     if (unlockFireworksTimerRef.current !== null) {
@@ -3433,11 +2875,11 @@ export function useSettingsPageController() {
 
   return {
     activeTab,
-    actualPort,
     antigravityAccountGroups,
     antigravityAppPath,
     antigravityLegacyAppPath,
     antigravityDualSwitchNoRestartEnabled,
+    antigravityPowertoolsAutoSync,
     antigravityLaunchOnSwitch,
     antigravityDesktopSettings,
     antigravityScopeAccounts,
@@ -3449,9 +2891,6 @@ export function useSettingsPageController() {
     autoImportScanBusy,
     autoImportScanSeqRef,
     autoImportScanStatus,
-    autoInstall,
-    autoInstallLoaded,
-    autoInstallTouchedRef,
     autoRefresh,
     autoRefreshCustomMode,
     autoRefreshIsPreset,
@@ -3512,6 +2951,7 @@ export function useSettingsPageController() {
     codexAutoRefreshIsPreset,
     codexAutoSwitchAccountScopeMode,
     codexAutoSwitchWhileRunning,
+    codexSwitchOrder,
     codexAutoSwitchEnabled,
     codexAutoSwitchSelectedAccountIds,
     codexGroups,
@@ -3539,7 +2979,6 @@ export function useSettingsPageController() {
     cursorQuotaAlertThreshold,
     cursorQuotaAlertThresholdCustomMode,
     cursorQuotaAlertThresholdIsPreset,
-    defaultPort,
     defaultTerminal,
     errorReportingEnabled,
     errorReportingSaving,
@@ -3568,17 +3007,14 @@ export function useSettingsPageController() {
     grokQuotaAlertThreshold,
     grokSyncOfficialAuthOnSwitch,
     handleAboutAvatarTap,
-    handleCheckUpdate,
     handleCloseMenuBarQuotaModal,
     handleCloseReleaseHistory,
     handleConfirmMenuBarQuotaModal,
-    handleDownloadReleaseVersion,
     handleErrorReportingEnabledChange,
     handleOpenReleaseHistory,
     handlePickAppPath,
     handlePickCodexSpecifiedAppPath,
     handleResetAppPath,
-    handleSaveNetworkConfig,
     handleSelectClaudeLaunchCandidate,
     handleSelectCodexLaunchCandidate,
     handleSelectTraeLaunchCandidate,
@@ -3599,7 +3035,6 @@ export function useSettingsPageController() {
     language,
     languageOptions,
     loadGeneralConfig,
-    loadUpdateSettings,
     menuBarQuotaDraftLayout,
     menuBarQuotaDraftPlatform,
     menuBarAntigravityAccounts: antigravityAccounts,
@@ -3620,8 +3055,6 @@ export function useSettingsPageController() {
     minimaxCodeQuotaAlertThreshold,
     minimaxCodeQuotaAlertThresholdCustomMode,
     minimaxCodeQuotaAlertThresholdIsPreset,
-    needsRestart,
-    networkSaving,
     normalizeNumberInput,
     openclawAuthOverwriteOnSwitch,
     opencodeAppPath,
@@ -3654,35 +3087,26 @@ export function useSettingsPageController() {
     releaseHistoryItems,
     releaseHistoryLoading,
     releaseHistoryOpen,
-    releaseHistorySections,
     rememberMainWindowState,
     renderAccountLevelRefreshConfig,
     renderCurrentAccountRefreshRow,
     renderPlatformAutoRefreshRow,
     renderPlatformQuotaAlertRows,
-    renderReleaseHistoryLine,
     renderSessionSharingRow,
     renderTraeVariantSettingsGroup,
-    reportActualPort,
-    reportDefaultPort,
-    reportEnabled,
-    reportPort,
-    reportRawPreviewUrl,
-    reportRenderedPreviewUrl,
-    reportToken,
     sanitizeNumberInput,
     saveGrokCliPath,
     setActiveTab,
     setAntigravityAppPath,
     setAntigravityLegacyAppPath,
     setAntigravityDualSwitchNoRestartEnabled,
+    setAntigravityPowertoolsAutoSync,
     setAntigravityLaunchOnSwitch,
     setAntigravityDesktopSettings,
     setAppAutoLaunchEnabled,
     setAutoImportFromLocalEnabled,
     setAutoImportScanBusy,
     setAutoImportScanStatus,
-    setAutoInstall,
     setAutoRefresh,
     setAutoRefreshCustomMode,
     setAutoSwitchAccountScopeMode,
@@ -3728,6 +3152,7 @@ export function useSettingsPageController() {
     setCodexAutoRefreshCustomMode,
     setCodexAutoSwitchAccountScopeMode,
     setCodexAutoSwitchWhileRunning,
+    setCodexSwitchOrder,
     setCodexAutoSwitchSelectedAccountIds,
     setCodexHideRelayQuota,
     setCodexLaunchCandidates,
@@ -3808,10 +3233,6 @@ export function useSettingsPageController() {
     setQuotaAlertThresholdCustomMode,
     setReducedMotionEnabled,
     setRememberMainWindowState,
-    setReportEnabled,
-    setReportPort,
-    setReportToken,
-    setSideNavLayoutMode,
     setStartupMinimized,
     setStartupPage,
     setTheme,
@@ -3841,7 +3262,6 @@ export function useSettingsPageController() {
     setTraeSoloQuotaAlertThresholdCustomMode,
     setTrayIconStyle,
     setUiScale,
-    setUpdateRemindersEnabled,
     setVscodeAppPath,
     setWebdavAllowedDomains,
     setWindsurfAppPath,
@@ -3852,14 +3272,17 @@ export function useSettingsPageController() {
     setWindsurfQuotaAlertThresholdCustomMode,
     setWorkbuddyAppPath,
     setWorkbuddyAutoRefresh,
+    setWorkbuddyAiAutoRefresh,
     setWorkbuddyAutoRefreshCustomMode,
+    setWorkbuddyAiAutoRefreshCustomMode,
     setWorkbuddyQuotaAlertEnabled,
+    setWorkbuddyAiQuotaAlertEnabled,
     setWorkbuddyQuotaAlertThreshold,
+    setWorkbuddyAiQuotaAlertThreshold,
     setWorkbuddyQuotaAlertThresholdCustomMode,
+    setWorkbuddyAiQuotaAlertThresholdCustomMode,
     setWorkbuddyShareSessionsOnSwitch,
     setWorkbuddyAiShareSessionsOnSwitch,
-    setWsEnabled,
-    setWsPort,
     setZcodeAppPath,
     setZcodeAutoRefresh,
     setZcodeAutoRefreshCustomMode,
@@ -3881,7 +3304,6 @@ export function useSettingsPageController() {
     setZedQuotaAlertThreshold,
     setZedQuotaAlertThresholdCustomMode,
     showUnlockFireworks,
-    sideNavLayoutMode,
     startupMinimized,
     startupPage,
     t,
@@ -3925,12 +3347,6 @@ export function useSettingsPageController() {
     trayIconStyle,
     showTrayIcon,
     uiScale,
-    updateChecking,
-    updateCheckMessage,
-    updateRemindersEnabled,
-    updateRemindersLoaded,
-    updateRemindersTouchedRef,
-    updateSettingsLoadFailed,
     vscodeAppPath,
     webdavAllowedDomains,
     windsurfAppPath,
@@ -3943,16 +3359,21 @@ export function useSettingsPageController() {
     windsurfQuotaAlertThresholdIsPreset,
     workbuddyAppPath,
     workbuddyAutoRefresh,
+    workbuddyAiAutoRefresh,
     workbuddyAutoRefreshCustomMode,
+    workbuddyAiAutoRefreshCustomMode,
     workbuddyAutoRefreshIsPreset,
+    workbuddyAiAutoRefreshIsPreset,
     workbuddyQuotaAlertEnabled,
+    workbuddyAiQuotaAlertEnabled,
     workbuddyQuotaAlertThreshold,
+    workbuddyAiQuotaAlertThreshold,
     workbuddyQuotaAlertThresholdCustomMode,
+    workbuddyAiQuotaAlertThresholdCustomMode,
     workbuddyQuotaAlertThresholdIsPreset,
+    workbuddyAiQuotaAlertThresholdIsPreset,
     workbuddyShareSessionsOnSwitch,
     workbuddyAiShareSessionsOnSwitch,
-    wsEnabled,
-    wsPort,
     zcodeAppPath,
     zcodeAutoRefresh,
     zcodeAutoRefreshCustomMode,
@@ -3969,7 +3390,7 @@ export function useSettingsPageController() {
 }
 
 /** 组合业务 Controller 与独立 View，保持原组件公开调用入口不变。 */
-export function SettingsPage() {
+export function SettingsPage({ availableRelease }: { availableRelease?: string | null } = {}) {
   const controller = useSettingsPageController();
-  return <SettingsPageView {...controller} />;
+  return <SettingsPageView {...controller} availableRelease={availableRelease} />;
 }

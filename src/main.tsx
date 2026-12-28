@@ -1,16 +1,14 @@
-import { reloadSideNavPreferences } from './stores/useSideNavLayoutStore';
 import { reloadUiTimeDisplayPreference } from './stores/useUiConfigStore';
 import { installTauriEventCleanupGuard, subscribeTauriEvent } from "./utils/tauriEventListener";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { initI18n } from "./i18n";
-import { AccountAppearanceProvider } from "./components/platform/AccountAppearanceProvider";
 import { AppRuntimeGuard } from "./components/AppRuntimeGuard";
+import { FrontendMountMarker } from "./components/BootReadyMarker";
 import { CodexProxyEngineProvider } from "./components/codex/CodexProxyEngineProvider";
 import {
   captureError,
   initErrorReporter,
-  markFrontendReady,
   recordFrontendStage,
 } from "./utils/errorReporter";
 import { setBootSplashStage } from "./utils/bootSplash";
@@ -18,6 +16,7 @@ import { applyPlatformLayoutSnapshot, hydrateUiPreferences } from "./utils/uiPre
 import { applyDurableUiSnapshot, hydrateDurableUiSettings } from "./utils/durableUiSettings";
 import { installAppScrollbars } from './utils/appScrollbars';
 import './styles/scrollbars.css';
+import './components/remote-environment/RemoteEnvironment.css';
 
 initErrorReporter();
 recordFrontendStage("script_loaded");
@@ -39,17 +38,14 @@ void (async () => {
   ReactDOM.createRoot(rootElement).render(
     <React.StrictMode>
       <AppRuntimeGuard>
-        <AccountAppearanceProvider>
-          <CodexProxyEngineProvider><App /></CodexProxyEngineProvider>
-        </AccountAppearanceProvider>
+        <CodexProxyEngineProvider>
+          <App />
+          <FrontendMountMarker />
+        </CodexProxyEngineProvider>
       </AppRuntimeGuard>
     </React.StrictMode>,
   );
 
-  window.requestAnimationFrame(() => {
-    setBootSplashStage("react_mounted");
-    markFrontendReady("react_mounted");
-  });
   // Durable preferences hydrate in the background; never block the first render.
   void hydrateUiPreferences();
   subscribeTauriEvent<Parameters<typeof applyDurableUiSnapshot>[0]>('ui-preferences:updated', event => {
@@ -57,7 +53,6 @@ void (async () => {
     applyPlatformLayoutSnapshot(event.payload);
   });
   window.addEventListener('agtools:ui-time-display-changed', reloadUiTimeDisplayPreference);
-  window.addEventListener('agtools:side-nav-preferences-changed', reloadSideNavPreferences);
   void hydrateDurableUiSettings().catch(error => console.warn('[UI preferences]', error));
 })().catch(error => {
   window.dispatchEvent(new Event("cockpit:boot-failed"));

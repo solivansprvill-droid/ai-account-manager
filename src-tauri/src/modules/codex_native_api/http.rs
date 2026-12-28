@@ -39,7 +39,7 @@ async fn handle(
     request: Request,
     compact: bool,
 ) -> Result<Response, ServiceError> {
-    let mut input = read_request(&state, request).await?;
+    let mut input = read_request_impl(&state, request, true).await?;
     if !compact {
         input.tracker.start_response_clock();
     }
@@ -57,6 +57,14 @@ pub(super) struct Input {
 pub(super) async fn read_request(
     state: &AppState,
     request: Request,
+) -> Result<Input, ServiceError> {
+    read_request_impl(state, request, false).await
+}
+
+async fn read_request_impl(
+    state: &AppState,
+    request: Request,
+    responses_ingress: bool,
 ) -> Result<Input, ServiceError> {
     let mut tracker = state.begin_with_peer(super::server::request_peer(request.extensions()))?;
     let (mut parts, body) = request.into_parts();
@@ -79,14 +87,11 @@ pub(super) async fn read_request(
         let caller = state.authorize(&parts.headers).await?;
         tracker.authorized(&caller,"");
         tracker.admit(&caller).await?;
-        let mut stop = state.stop.clone();
-        let bytes = tokio::select! {
-            _ = stop.wait() => return Err(stopping_error()),
-            result = tokio::time::timeout(state.options.body_timeout(), to_bytes(body, state.options.max_body_bytes)) =>
-                result.map_err(|_| ServiceError::new(408, "request_body_timeout", "Timed out reading request body"))?
-                    .map_err(super::request_body::read_error)?,
+        let bytes = if responses_ingress {
+            Box::pin(super::large_upload::read(state, &mut tracker, body, &parts.headers)).await?
+        } else {
+            read_buffered(state, body, &parts.headers).await?
         };
-        let bytes = decode_body(state, bytes, &parts.headers).await?;
         tracker.request_size(super::diagnostics::RequestSize {
             total_bytes: bytes.len() as u64,
             ..Default::default()
@@ -168,23 +173,28 @@ async fn dispatch_inner(
             }
         }
     } else { None };
-    let choice = if acp {
-        let thread = match &continuation {
-            Some(entry) => Some(entry.thread_id.clone()),
-            None => super::identity::acp_ids(&input.headers, &input.body)?.0,
-        };
-        if let Some(thread) = thread {
+    let (choice, prediction) = if acp {
+        let resolved = async {
+            let (thread, origin, inherit, is_prediction) = super::identity::acp_choice_context(
+                &input.headers, &input.body, continuation.as_ref().map(|entry| entry.thread_id.as_str()),
+            )?;
+            if thread.is_none() && !is_prediction { return Ok((None, None)); }
             let identity = state.identity.clone();
             let caller = input.caller.id.clone();
-            match super::blocking::run_tracked(&state, move || identity.acp_thread_choice(&caller, &thread)).await {
-                Ok(value) => value,
-                Err(error) => {
-                    input.tracker.fail(&error).await;
-                    return Err(error);
-                }
+            let (saved, prediction) = super::blocking::run_tracked(&state, move || {
+                identity.acp_thread_choice(&caller, thread.as_deref(), origin.as_deref(), inherit, is_prediction)
+            }).await?;
+            let choice = super::identity::thread_choice::resolve(&state, &input.caller, saved).await?;
+            Ok::<_, ServiceError>((choice, prediction))
+        }.await;
+        match resolved {
+            Ok(value) => value,
+            Err(error) => {
+                input.tracker.fail(&error).await;
+                return Err(error);
             }
-        } else { None }
-    } else { None };
+        }
+    } else { (None, None) };
     let member = choice.as_deref().or_else(|| continuation.as_ref().and_then(|entry| entry.preferred.as_deref()));
     // A native compaction acts on an existing upstream session. A different
     // member can take the next prompt, but has no such session to compact.
@@ -200,6 +210,12 @@ async fn dispatch_inner(
             state.host.workbuddy_delegate_route(&input.caller, public_model, member, require_member, effort, &[]),
         ) => selected.unwrap_or_else(|_| Err(ServiceError::new(504, "workbuddy_grant_timeout", "Dedicated native grant lookup timed out"))),
     };
+    if let (Some(prediction), Ok(Some(selection))) = (&prediction, &selected) {
+        if let Err(error) = prediction.check(&state, &selection.route).await {
+            input.tracker.fail(&error).await;
+            return Err(error);
+        }
+    }
     if let (Some(requested), Ok(route)) = (&choice, &selected) {
         if route.as_ref().is_none_or(|v| &v.route.account_id != requested) {
             let error = mapping::choice_unavailable();
@@ -217,7 +233,11 @@ async fn dispatch_inner(
             // A forced image request uses the normal Images execution policy below.
         }
         Ok(Some(selection)) => {
-            return Box::pin(super::workbuddy_delegate::dispatch(state, input, selection, compact, local, choice.is_some())).await;
+            // This delegate owns a separate transport and a potentially long-lived actor.
+            input.tracker.large_upload = None;
+            return Box::pin(super::workbuddy_delegate::dispatch(
+                state, input, selection, compact, local, choice.is_some(), prediction,
+            )).await;
         }
         Err(error) => {
             input.tracker.fail(&error).await;
@@ -237,7 +257,11 @@ async fn dispatch_inner(
             }
         }
     }
-    let mut policy = match super::retry::execution_policy(&state).await {
+    let policy = match input.tracker.large_upload.as_mut().and_then(|upload| upload.take_policy()) {
+        Some(policy) => Ok(policy),
+        None => super::retry::execution_policy(&state).await,
+    };
+    let mut policy = match policy {
         Ok(policy) => policy,
         Err(error) => {
             input.tracker.fail(&error).await;
@@ -407,20 +431,22 @@ pub(super) async fn dispatch_selected(
     forward(state, prepared, false, client_stream, tracker).await
 }
 
-pub(super) async fn decode_body(
+pub(super) async fn read_buffered(
     state: &AppState,
-    bytes: Bytes,
+    body: Body,
     headers: &HeaderMap,
 ) -> Result<Vec<u8>, ServiceError> {
+    let mut stop = state.stop.clone();
+    let bytes = tokio::select! {
+        _ = stop.wait() => return Err(stopping_error()),
+        result = tokio::time::timeout(state.options.body_timeout(), to_bytes(body, state.options.max_body_bytes)) =>
+            result.map_err(|_| ServiceError::new(408, "request_body_timeout", "Timed out reading request body"))?
+                .map_err(super::request_body::read_error)?,
+    };
     decode_body_with_limit(state, bytes, headers, state.options.max_body_bytes).await
 }
 
-pub(super) async fn decode_body_with_limit(
-    state: &AppState,
-    bytes: Bytes,
-    headers: &HeaderMap,
-    limit: usize,
-) -> Result<Vec<u8>, ServiceError> {
+pub(super) fn content_encodings(headers: &HeaderMap) -> Result<Vec<String>, ServiceError> {
     let encodings = headers
         .get_all(header::CONTENT_ENCODING)
         .iter()
@@ -436,7 +462,7 @@ pub(super) async fn decode_body_with_limit(
         .into_iter()
         .flat_map(|value| value.split(','))
         .map(|value| value.trim().to_ascii_lowercase())
-        .filter(|value| !value.is_empty())
+        .filter(|value| !value.is_empty() && value != "identity")
         .collect::<Vec<_>>();
     if encodings
         .iter()
@@ -448,8 +474,18 @@ pub(super) async fn decode_body_with_limit(
             "Supported content encodings are identity, gzip, deflate, br and zstd",
         ));
     }
-    if encodings.iter().all(|encoding| encoding == "identity") {
-        return Ok(bytes.to_vec());
+    Ok(encodings)
+}
+
+pub(super) async fn decode_body_with_limit(
+    state: &AppState,
+    bytes: Bytes,
+    headers: &HeaderMap,
+    limit: usize,
+) -> Result<Vec<u8>, ServiceError> {
+    let encodings = content_encodings(headers)?;
+    if encodings.is_empty() {
+        return Ok(bytes.into());
     }
     super::blocking::run(
         state.stop.clone(),
@@ -459,9 +495,6 @@ pub(super) async fn decode_body_with_limit(
             // Content-Encoding lists the order of application, so undo it in reverse.
             // Bound every intermediate layer as well as the final JSON body.
             for encoding in encodings.iter().rev() {
-                if encoding == "identity" {
-                    continue;
-                }
                 let reader: Box<dyn Read + '_> = if encoding == "gzip" {
                     Box::new(flate2::read::MultiGzDecoder::new(input.as_slice()))
                 } else if encoding == "deflate" {
@@ -919,6 +952,13 @@ async fn forward_with_policy(
         }
         tracker.capture_upstream_error(status.as_u16(), value);
         if status.is_success() {
+            if !compact && prepared.source_body["generate"] != false
+                && super::response_product::empty_completion(value) {
+                let error = ServiceError::new(502, super::response_product::CODE, super::response_product::MESSAGE);
+                tracker.capture_usage(&value.get("response").unwrap_or(value).get("usage").cloned());
+                tracker.fail(&error).await;
+                return Err(error);
+            }
             if super::events::silent_incomplete_termination(value) {
                 let error = empty_incomplete_error();
                 tracker.fail(&error).await;
@@ -1109,7 +1149,74 @@ struct StreamingResponse {
     keepalive_deadline: tokio::time::Instant,
 }
 
+fn committed_reasoning(event: &Value) -> bool {
+    let text = match event["type"].as_str() {
+        Some("response.reasoning_summary_text.delta" | "response.reasoning_text.delta") => &event["delta"],
+        Some("response.reasoning_summary_text.done" | "response.reasoning_text.done") => &event["text"],
+        _ => return false,
+    };
+    text.as_str().is_some_and(|s| !s.trim().is_empty())
+}
+
+#[test]
+fn nonempty_reasoning_closes_replay_without_claiming_a_visible_answer() {
+    use serde_json::json;
+    for (kind, field) in [
+        ("response.reasoning_summary_text.delta", "delta"),
+        ("response.reasoning_text.delta", "delta"),
+        ("response.reasoning_summary_text.done", "text"),
+        ("response.reasoning_text.done", "text"),
+    ] {
+        let mut observation = ResponseObservation::default();
+        let mut fence = super::bootstrap::Fence::new(true);
+        let mut event = json!({"type": kind, (field): ""});
+        assert!(!committed_reasoning(&event));
+        assert!(fence.observe(Some(&event), 90, false).is_none());
+        assert!(fence.active());
+        event[field] = json!("working");
+        assert!(fence.observe(Some(&event), 100, false).is_none());
+        assert!(!fence.active());
+        assert!(committed_reasoning(&event));
+        assert!(!observation.check_product(&mut event, &Value::Null));
+        assert!(!observation.visible_product);
+    }
+    assert!(!committed_reasoning(&json!({"type": "response.created", "text":"hello"})));
+}
+
 impl StreamingResponse {
+    // Once execution has closed *both* recovery paths, the wire copy,
+    // bridge and original input are no longer used by this HTTP stream.
+    // Preserve the immutable binding, partial-history fallback if needed,
+    // and all non-input fields used for public output and switch notices.
+    fn release_sent_input(&mut self, event: &Value) {
+        if self.fence.active()
+            || self.stream_recovery.has_candidate()
+            || self.tracker.large_upload.is_none()
+            || self.prepared.route.wire_api != WireApi::Responses
+            || self.prepared.raw_chat.is_some()
+            || self.prepared.image_route_request.is_some()
+            || self.prepared.compact
+            || self.prepared.body.is_null()
+        {
+            return;
+        }
+        // Reasoning commits the request but is not a visible answer.
+        if !self.observation.visible_product && !committed_reasoning(event) {
+            return;
+        }
+        self.prepared.body = Value::Null;
+        self.prepared.bridge_body = None;
+        if let Some(source) = self.prepared.source_body.as_object_mut() {
+            source.remove("input");
+        }
+        if !self.prepared.binding.needs_partial_history_plan() {
+            self.prepared.rebuild_plan = None;
+        }
+        if let Some(upload) = self.tracker.large_upload.as_mut() {
+            upload.release_input();
+        }
+    }
+
     async fn observe_frames(&mut self, frames: Vec<SseFrame>) -> Result<Bytes, ServiceError> {
         let mut bytes = Vec::new();
         for mut frame in frames {
@@ -1143,6 +1250,10 @@ impl StreamingResponse {
             let mut outgoing = frame.bytes.clone();
             if let Some(mut event) = frame.value {
                 self.tracker.first_response_event(&event);
+                if !self.prepared.compact && self.observation.check_product(&mut event, &self.prepared.source_body) {
+                    frame.identity_event = None;
+                }
+                self.release_sent_input(&event);
                 if self.prepared.route.chatgpt_plan {
                     super::chatgpt_plan_wire::validate_event(frame.identity_event.as_ref().unwrap_or(&event))?;
                 }
@@ -1356,6 +1467,10 @@ async fn collect_sse(
                     }
                     let Some(mut event) = frame.value else { continue };
                     tracker.first_response_event(&event);
+                    if !prepared.compact && observation.check_product(&mut event, &prepared.source_body) {
+                        frame.identity_event = None;
+                        tracker.capture_usage(&event.pointer("/response/usage").cloned());
+                    }
                     if super::events::silent_incomplete_termination(&event) {
                         return Err(empty_incomplete_error());
                     }
@@ -1415,6 +1530,10 @@ async fn collect_sse(
                     }
                     let Some(mut event) = frame.value else { continue };
                     tracker.first_response_event(&event);
+                    if !prepared.compact && observation.check_product(&mut event, &prepared.source_body) {
+                        frame.identity_event = None;
+                        tracker.capture_usage(&event.pointer("/response/usage").cloned());
+                    }
                     if super::events::silent_incomplete_termination(&event) {
                         return Err(empty_incomplete_error());
                     }

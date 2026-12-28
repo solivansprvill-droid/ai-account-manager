@@ -1,6 +1,7 @@
 export interface VersionJumpInfo {
   previous_version: string;
   current_version: string;
+  language: string;
 }
 
 export type UpdateCheckSource = 'auto' | 'manual';
@@ -12,6 +13,7 @@ export type UpdateRuntimeInfo = {
   linux_managed_install_supported: boolean;
   updater_target?: string | null;
   macos_translocated?: boolean;
+  windows_portable?: boolean;
 };
 
 export type LinuxUpdateProgressPhase =

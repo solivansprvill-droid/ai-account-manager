@@ -1,4 +1,5 @@
 import { guideAdded, guideUsed } from '../components/account-guide/model';
+import type { AddDialogAttempt } from '../utils/addDialogSession';
 import { resolveOpenAIUsageConfig, resolveAccountUsageBaseUrl, isOpenAIOfficialUsageAccount } from '../utils/openaiOfficialUsage';
 import { prepareCodexServiceJoins } from "../utils/codexServiceJoin";
 import { scrollElementIntoView } from "../utils/reducedMotion";
@@ -7,10 +8,15 @@ import { canChooseCodexServiceAuthorization } from "../utils/codexAccountService
 import { resolveCodexAccountDisplayName } from "../utils/codexAccountDisplayName";
 import { isCodexRemoteGateway } from '../utils/codexRemotePresentation';
 import { listenSafely as listen } from "../utils/tauriEventListener";
+import { subscribeVisibleInterval } from "../utils/mainWindowContentVisibility";
 import { useState, useEffect, useMemo, useCallback, useRef, type ReactElement } from "react";
 import { RefreshCw, CircleAlert, Eye, EyeOff, Link2 } from "lucide-react";
 import * as codexService from "../services/codexService";
 import { readCodexAccountForEditing, useCodexAccountStore } from "../stores/useCodexAccountStore";
+import {
+  LOCAL_ENVIRONMENT_ID,
+  useRemoteEnvironmentStore,
+} from "../stores/useRemoteEnvironmentStore";
 import { useAccountFormLoad } from "../hooks/useAccountFormLoad";
 import * as codexInstanceService from "../services/codexInstanceService";
 import * as codexLocalAccessService from "../services/codexLocalAccessService";
@@ -23,7 +29,6 @@ import { recoverCodexBatchImportStartFromPreview } from "../utils/codexBatchImpo
 import { CodexSwitchAccountError } from "../utils/codexSwitchAuthFailure";
 import { requestCodexOpenAddAccount } from "../utils/codexAddAccountRequest";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
-import { openUrl } from "@tauri-apps/plugin-opener";
  import {
    DEFAULT_CODEX_INSTANCE_ID,
    type CodexLaunchPreviewLaunchOptions,
@@ -44,13 +49,13 @@ import { findCodexWebSessionImports, splitCodexImportPayloads } from "../utils/c
 import { emitAccountsChanged } from "../utils/accountSyncEvents";
 import { resolveCodexProviderCapabilityProfile } from "../utils/codexProviderGateway";
 import { CODEX_API_PROVIDER_CUSTOM_ID, findCodexApiProviderPresetById, resolveCodexApiProviderPresetId, resolveOllamaLocalPlaceholderKey } from "../utils/codexProviderPresets";
-import { APIKEY_FUN_PROVIDER_BASE_URL } from "../utils/apikeyFunLinks";
+import { APIKEY_FUN_PROVIDER_BASE_URL, relayRoute } from "../utils/apikeyFunLinks";
 import { APIKEY_FUN_PREFILL_EVENT, consumeApiKeyFunPrefill, type ApiKeyFunPrefillPayload } from "../utils/apiKeyFunPrefill";
-import { OPENAI_USAGE_CONFIG_CHANGED_EVENT, findCodexModelProviderForAccount, queryCodexModelProviderUsage, saveCodexModelProviderDetectedIntegrationType, type CodexModelProvider, syncImportedCodexModelProviders, upsertCodexModelProviderFromCredential } from "../services/codexModelProviderService";
+import { OPENAI_USAGE_CONFIG_CHANGED_EVENT, findCodexModelProviderForAccount, formatCodexProviderImportError, queryCodexModelProviderUsage, saveCodexModelProviderDetectedIntegrationType, type CodexModelProvider, upsertCodexModelProviderFromCredential } from "../services/codexModelProviderService";
 import { customProviderUsageBinding, customProviderUsageForRequest } from "../utils/codexCustomProviderUsage";
 import { resolveCodexModelProviderForApiKey } from "../utils/codexModelProviderKeyConfig";
 import { buildCodexModelProviderAccountSnapshot, mergeCodexModelProviderCredentialInput } from "../utils/codexModelProviderAccountSync";
-import { CODEX_API_KEY_USAGE_REFRESHED_EVENT, readCodexApiKeyUsageCache, writeCodexApiKeyUsageCache, type CodexApiKeyUsageState } from "../services/codexApiKeyUsageRefreshService";
+import { CODEX_API_KEY_USAGE_REFRESHED_EVENT, isImportedCodexUsagePending, readCodexApiKeyUsageCache, syncImportedCodexApiKeys, writeCodexApiKeyUsageCache, type CodexApiKeyUsageState } from "../services/codexApiKeyUsageRefreshService";
 import { isModelProviderUsageUnavailableError, isRelayBalanceDisabledError, listModelProviderModels } from "../services/modelProviderUsageService";
 import { prefetchCodexLaunchModels } from "../services/codexLaunchModelDiscovery";
 import { upsertSavedMfaRecords } from "../services/mfaRecoveryService";
@@ -205,7 +210,7 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
     setTokenImportProgress,
     setVisibleApiKeyAccountIds,
     showAddModal,
-    skipManagedProviderApiKeyAutofillRef,
+    setManualApiKey,
     sponsorApiProviderTemplates,
     switchAccount,
     syncImportedAccountsToApiService,
@@ -536,6 +541,7 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
       [t],
     );
 
+    const [launchPreviewEnvironmentId, setLaunchPreviewEnvironmentId] = useState<string>(LOCAL_ENVIRONMENT_ID);
     const [launchPreviewAccount, setLaunchPreviewAccount] =
       useState<CodexAccount | null>(null);
     const [launchPreviewInstanceId, setLaunchPreviewInstanceId] = useState(
@@ -604,14 +610,11 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
      [launchPreviewInstanceId, launchPreviewInstanceOptions, t],
    );
 
-   useEffect(() => {
-     if (!launchPreviewAccount && !localAccessLaunchPreviewOpen) return;
-     void codexInstanceStore.refreshInstances();
-   }, [
-     codexInstanceStore.refreshInstances,
-     launchPreviewAccount,
-     localAccessLaunchPreviewOpen,
-   ]);
+    const previewUsesLocalInstance = localAccessLaunchPreviewOpen ||
+      Boolean(launchPreviewAccount && (launchPreviewCliIntent || launchPreviewEnvironmentId === LOCAL_ENVIRONMENT_ID));
+    useEffect(() => {
+      if (previewUsesLocalInstance) void codexInstanceStore.refreshInstances();
+    }, [codexInstanceStore.refreshInstances, previewUsesLocalInstance]);
 
     const availableLaunchPreviewInstanceIds = useMemo(
       () => launchPreviewInstanceOptions.map((item) => item.value),
@@ -644,9 +647,8 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
       [launchPreviewCardKey],
     );
 
-   useEffect(() => {
-     if (!launchPreviewAccount && !localAccessLaunchPreviewOpen) return;
-      if (!launchPreviewCardKey) return;
+    useEffect(() => {
+      if (!previewUsesLocalInstance || !launchPreviewCardKey) return;
       const nextInstanceId = readCodexLaunchPreviewLastInstanceId(
         launchPreviewCardKey,
         availableLaunchPreviewInstanceIds,
@@ -657,9 +659,8 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
       );
     }, [
       availableLaunchPreviewInstanceIds,
-      launchPreviewAccount,
+      previewUsesLocalInstance,
       launchPreviewCardKey,
-      localAccessLaunchPreviewOpen,
     ]);
 
     useEffect(() => {
@@ -667,6 +668,32 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
         setLaunchPreviewCliIntent(false);
       }
     }, [launchPreviewAccount, launchPreviewCliIntent]);
+
+    const openAccountLaunchPreview = useCallback((account?: CodexAccount) => {
+      const target = useRemoteEnvironmentStore.getState().activeEnvironmentId;
+      setLaunchPreviewEnvironmentId(target);
+      if (account && target === LOCAL_ENVIRONMENT_ID) restoreLaunchPreviewInstanceId(account.id);
+      else setLaunchPreviewInstanceId(DEFAULT_CODEX_INSTANCE_ID);
+      setLaunchPreviewCliIntent(false);
+      setLaunchPreviewAccount(account ?? null);
+    }, [restoreLaunchPreviewInstanceId]);
+
+    const switchRemoteAccount = useCallback(async (environmentId: string, accountId: string) => {
+      const remote = useRemoteEnvironmentStore.getState();
+      if (remote.activeEnvironmentId !== environmentId || environmentId === LOCAL_ENVIRONMENT_ID) {
+        throw new Error(t("remoteEnv.targetChanged"));
+      }
+      setSwitching(accountId);
+      setMessage(null);
+      try {
+        const result = await remote.switchAgentAccount(environmentId, "codex", accountId);
+        setMessage({ text: t("remoteEnv.switchSuccess", {
+          env: result.environment_name, label: maskAccountText(result.account_label),
+        }) });
+      } finally {
+        setSwitching(null);
+      }
+    }, [maskAccountText, setMessage, t]);
 
     const handleSwitch = async (accountId: string) => {
       const account = codexAccountsRef.current.find(
@@ -680,23 +707,16 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
         });
         return;
       }
-      if (isCodexWebSessionAccount(account)) {
-        setMessage({
-          text: t(
-            "codex.webSessionImport.actionBlocked",
-            "Web Session 账号仅支持查看额度，无法切换或启动。",
-          ),
-          tone: "error",
-        });
-       return;
-     }
-      if (account) {
-        restoreLaunchPreviewInstanceId(account.id);
-      } else {
-        setLaunchPreviewInstanceId(DEFAULT_CODEX_INSTANCE_ID);
+      const target = useRemoteEnvironmentStore.getState().activeEnvironmentId;
+      if (target !== LOCAL_ENVIRONMENT_ID) {
+        try {
+          await switchRemoteAccount(target, accountId);
+        } catch (err) {
+          setMessage({ text: t("messages.switchFailed", { error: String(err) }), tone: "error" });
+        }
+        return;
       }
-      setLaunchPreviewCliIntent(false);
-      setLaunchPreviewAccount(account ?? null);
+      openAccountLaunchPreview(account);
     };
 
     const handleExecuteLaunchPreview = useCallback(
@@ -704,8 +724,18 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
         launchAfterSwitch: boolean,
         launchOptions?: CodexLaunchPreviewLaunchOptions,
       ): Promise<boolean | { projectStateDeferred: true }> => {
-       const account = activeLaunchPreviewAccount;
-       if (!account) return false;
+        const account = activeLaunchPreviewAccount;
+        if (!account) return false;
+        if (launchPreviewEnvironmentId !== useRemoteEnvironmentStore.getState().activeEnvironmentId) {
+          throw new Error(t("remoteEnv.targetChanged"));
+        }
+        if (!launchPreviewCliIntent && launchPreviewEnvironmentId !== LOCAL_ENVIRONMENT_ID) {
+          const blocked = getCodexSwitchOrLaunchBlockedReason(account);
+          if (blocked) throw new Error(blocked);
+          await switchRemoteAccount(launchPreviewEnvironmentId, account.id);
+          setLaunchPreviewAccount(null);
+          return true;
+        }
         persistCodexLaunchPreviewLastInstanceId(account.id, launchPreviewInstanceId);
         let launchAccount = account;
         if (isCodexApiKeyAccount(account) && launchOptions?.providerAccessMode) {
@@ -818,6 +848,7 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
       [
         launchPreviewCliIntent,
         codexInstanceStore,
+        launchPreviewEnvironmentId, switchRemoteAccount, getCodexSwitchOrLaunchBlockedReason,
         executeCodexAccountSwitch,
         activeLaunchPreviewAccount,
         launchPreviewInstanceId,
@@ -1250,6 +1281,7 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
      // 账号列表入口先走启动预览；预览内入口携带已确认的配置直接进入 CLI 弹框。
       restoreLaunchPreviewInstanceId(account.id);
       setLaunchPreviewCliIntent(true);
+      setLaunchPreviewEnvironmentId(useRemoteEnvironmentStore.getState().activeEnvironmentId);
       setLaunchPreviewAccount(account);
     };
 
@@ -1532,14 +1564,9 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
       const warnings: string[] = [];
       if (!imported.length) return warnings;
       try {
-        await syncImportedCodexModelProviders(imported);
+        await syncImportedCodexApiKeys(imported);
       } catch (error) {
-        warnings.push(t("codex.import.providerSyncFailed", {
-          // JSON.parse errors can include a snippet of the credential file.
-          error: error instanceof SyntaxError
-            ? "codex_model_providers.json · " + t("common.shared.import.invalidJson")
-            : String(error).replace(/^Error:\s*/, ""),
-        }));
+        warnings.push(formatCodexProviderImportError(error, t));
       }
       await emitAccountsChanged({ platformId: "codex", reason: "import" });
       return warnings;
@@ -1550,9 +1577,9 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
       instanceId: string | null,
     ) => {
       const account = await codexService.importCodexFromLocal(instanceId);
+      const warnings = await notifyImportedAccounts([account]);
       await fetchAccounts();
       await assignCodexAccountsToTargetGroup([account]);
-      const warnings = await notifyImportedAccounts([account]);
       try {
         await syncImportedAccountsToApiService([account.id]);
       } catch (error) {
@@ -1563,38 +1590,32 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
       return { account, warning: warnings.join("\n") };
     };
 
-    const reportCodexLocalImportSuccess = (account: CodexAccount) => {
+    const reportCodexLocalImportSuccess = (account: CodexAccount, attempt: AddDialogAttempt) => {
       guideAdded("codex", account);
-      page.setAddStatus("success");
-      page.setAddMessage(
+      attempt.success(
         t("codex.import.successMsg", "导入成功: {{email}}").replace(
           "{{email}}",
           maskAccountText(resolveCodexAccountDisplayName(account, t("common.apiKeyAccount"))),
         ),
+        closeAddModal,
       );
-      setTimeout(() => {
-        closeAddModal();
-      }, 1200);
     };
 
     /** 直接读取指定实例的本地账号，结果提示写在添加账号弹框内。 */
     const importCodexLocalAccountDirectly = async (
       instanceId: string | null,
+      attempt: AddDialogAttempt,
     ) => {
-      page.setAddStatus("loading");
-      page.setAddMessage(t("codex.import.importing", "正在导入本地账号..."));
       try {
         const { account, warning } =
           await importCodexLocalAccount(instanceId);
         if (warning) {
-          page.setAddStatus("error");
-          page.setAddMessage(warning);
+          attempt.error(warning);
           return;
         }
-        reportCodexLocalImportSuccess(account);
+        reportCodexLocalImportSuccess(account, attempt);
       } catch (e) {
-        page.setAddStatus("error");
-        page.setAddMessage(
+        attempt.error(
           t("common.shared.import.failedMsg", "导入失败: {{error}}").replace(
             "{{error}}",
             String(e).replace(/^Error:\s*/, ""),
@@ -1610,9 +1631,19 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
      * 目录里，因此多实例必须由用户指定读取哪个实例。
      */
     const handleImportFromLocal = async () => {
+      const attempt = page.beginAddAttempt();
       page.setAddStatus("loading");
       page.setAddMessage(t("codex.import.importing", "正在导入本地账号..."));
-      const instances = await codexInstanceStore.refreshInstances();
+      let instances;
+      try {
+        instances = await codexInstanceStore.refreshInstances({ throwOnError: true });
+      } catch (error) {
+        attempt.error(t("common.shared.import.failedMsg", {
+          error: String(error).replace(/^Error:\s*/, ""),
+        }));
+        return;
+      }
+      if (!attempt.isCurrent()) return;
       const options = buildCodexLocalImportInstanceOptions(instances);
       if (options.length > 1) {
         // 多实例：状态改由选择弹框展示，避免添加弹框停留在「正在导入」。
@@ -1622,11 +1653,12 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
         setLocalImportInstances(options);
         return;
       }
-      await importCodexLocalAccountDirectly(options[0]?.id ?? null);
+      await importCodexLocalAccountDirectly(options[0]?.id ?? null, attempt);
     };
 
     /** 在实例选择弹框内选中实例后，读取该实例的本地账号。 */
     const handleSelectLocalImportInstance = async (instanceId: string) => {
+      const attempt = page.beginAddAttempt();
       setLocalImportBusy(true);
       setLocalImportError(null);
       try {
@@ -1637,7 +1669,7 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
           return;
         }
         setLocalImportInstances(null);
-        reportCodexLocalImportSuccess(account);
+        reportCodexLocalImportSuccess(account, attempt);
       } catch (e) {
         setLocalImportError(
           t("common.shared.import.failedMsg", "导入失败: {{error}}").replace(
@@ -1962,6 +1994,7 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
           batchTags,
         );
         setBatchImportResult(result);
+        const warnings = await notifyImportedAccounts(result.imported);
         await fetchAccounts();
         await assignCodexAccountsToTargetGroup(
           result.imported,
@@ -1969,7 +2002,6 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
         );
         // 导入文件自带分组（文件夹）归类时，Rust 侧会落盘新分组，这里刷新分组缓存（#2213）。
         await reloadCodexGroups();
-        const warnings = await notifyImportedAccounts(result.imported);
         if (result.tagFailures.length) {
           const errors = result.tagFailures.map(({ email, error }) =>
             `${maskAccountText(email)}: ${error}`,
@@ -2058,6 +2090,7 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
     const handleSelectApiProviderPreset = useCallback(
       (providerId: string) => {
         apiProviderPresetExplicitlySelectedRef.current = true;
+        setManualApiKey(false);
         setApiProviderPresetId(providerId);
         setManagedProviderId("");
         setManagedProviderApiKeyId("");
@@ -2092,12 +2125,13 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
           setApiSyncModelCatalogToCodex(false);
         }
       },
-      [selectedManagedProviderApiKey, sponsorApiProviderTemplates],
+      [selectedManagedProviderApiKey, setManualApiKey, sponsorApiProviderTemplates],
     );
 
     const handleSelectManagedProvider = useCallback(
       (providerId: string) => {
         apiProviderPresetExplicitlySelectedRef.current = true;
+        setManualApiKey(false);
         setApiProviderPresetId(CODEX_API_PROVIDER_CUSTOM_ID);
         setManagedProviderId(providerId);
         const provider = managedProviders.find((item) => item.id === providerId);
@@ -2122,11 +2156,12 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
         }
         setNewManagedProviderNameInput(provider.name);
       },
-      [managedProviders],
+      [managedProviders, setManualApiKey],
     );
 
     const handleSelectManagedProviderApiKey = useCallback(
       (apiKeyId: string) => {
+        setManualApiKey(!apiKeyId.trim());
         setManagedProviderApiKeyId(apiKeyId);
         if (!apiKeyId.trim()) {
           // Manual entry: clear prefilled secret so user can paste a new key.
@@ -2149,11 +2184,12 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
           setApiKeyInputVisible(false);
         }
       },
-      [selectedManagedProvider],
+      [selectedManagedProvider, setManualApiKey],
     );
 
     const handleApiKeyInputChange = useCallback(
       (value: string) => {
+        setManualApiKey(value.trim() !== selectedManagedProviderApiKey?.apiKey.trim());
         setApiKeyInput(value);
         setApiModelCatalogError(null);
         if (
@@ -2166,7 +2202,7 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
           setApiModelContextWindowsInput(contextWindowDraftsFromRecord(effective?.modelContextWindows, effective?.modelCatalog ?? []));
         }
       },
-      [selectedManagedProvider, selectedManagedProviderApiKey],
+      [selectedManagedProvider, selectedManagedProviderApiKey, setManualApiKey],
     );
 
     const handleApiBaseUrlInputChange = useCallback(
@@ -2283,17 +2319,16 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
             normalizedTemplateBaseUrl === normalizedRequestBaseUrl ||
             searchable.includes("apikey.fan") ||
             searchable.includes("apikey.fun") ||
-            searchable.includes("api.apikey.fan") ||
-            searchable.includes("api.apikey.fun")
+            Boolean(relayRoute(template.baseUrl))
           );
         }) ?? null;
 
-      skipManagedProviderApiKeyAutofillRef.current = true;
+      setManualApiKey(true);
       apiProviderPresetExplicitlySelectedRef.current = true;
       apiKeyFunPrefillModelCatalogRef.current = request.modelCatalog ?? null;
       setApiKeyInput(apiKey);
       setApiKeyInputVisible(false);
-      setApiBaseUrlInput(sponsorTemplate?.baseUrl ?? requestBaseUrl);
+      setApiBaseUrlInput(requestBaseUrl);
       setManagedProviderId("");
       setManagedProviderApiKeyId("");
       setApiProviderPresetId(sponsorTemplate?.id ?? CODEX_API_PROVIDER_CUSTOM_ID);
@@ -2311,6 +2346,7 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
       addTab,
       setAddMessage,
       setAddStatus,
+      setManualApiKey,
       showAddModal,
       sponsorApiProviderTemplates,
       t,
@@ -2410,6 +2446,8 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
           snapshot.accountName,
           snapshot.apiModelContextWindows,
           snapshot.apiAuthScheme ?? "x-api-key",
+          snapshot.apiResponsesTools,
+          snapshot.apiModelAudioSupport,
         );
         setMessage({
           text: t("codex.quickSwitch.success", {
@@ -2445,24 +2483,13 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
       updateApiKeyCredentials,
     ]);
 
-    const handleOpenProviderLink = useCallback(async (url: string) => {
-      try {
-        await openUrl(url);
-      } catch {
-        await navigator.clipboard.writeText(url).catch(() => {});
-      }
-    }, []);
-
     const handleApiKeyLogin = async (usageApiKey?: string) => {
+      const attempt = page.beginAddAttempt();
       const validation = validateApiKeyCredentialInputs(
         effectiveApiKeyInput,
         apiBaseUrlInput,
       );
-      if (!validation.ok) {
-        page.setAddStatus("error");
-        page.setAddMessage(validation.message);
-        return;
-      }
+      if (!validation.ok) return validation;
       if (apiSyncModelCatalogToCodex && apiModelCatalogDraft.length === 0) {
         setApiModelCatalogError(
           t(
@@ -2568,6 +2595,8 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
           apiSyncModelCatalogToCodex,
           parsedWindows.windows,
           selectedManagedProvider?.authScheme,
+          finalProviderPayload.apiResponsesTools,
+          finalProviderPayload.apiModelAudioSupport,
         );
         prefetchCodexLaunchModels(account);
         await fetchAccounts();
@@ -2580,8 +2609,7 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
         try {
           await syncImportedAccountsToApiService([account.id]);
         } catch (error) {
-          page.setAddStatus("error");
-          page.setAddMessage(
+          attempt.error(
             t(
               "codex.importApiService.syncFailed",
               "账号已导入，但加入 API 服务失败：{{error}}",
@@ -2590,8 +2618,8 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
           return;
         }
         guideAdded("codex", account);
-        page.setAddStatus("success");
-        page.setAddMessage(
+        if (!attempt.isCurrent()) return;
+        attempt.success(
           `${t("codex.import.successMsg", "导入成功: {{email}}").replace(
             "{{email}}",
             maskAccountText(resolveCodexAccountDisplayName(account, t("common.apiKeyAccount"))),
@@ -2601,6 +2629,7 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
               ? ` ${t("codex.api.modelCatalog.launchHint", "请在 Cockpit 中用此账号启动 Codex，以应用已保存的模型设置。")}`
               : ""
           }`,
+          closeAddModal,
         );
         setApiKeyInput("");
         setApiBaseUrlInput("");
@@ -2608,12 +2637,8 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
         setManagedProviderId("");
         setManagedProviderApiKeyId("");
         setNewManagedProviderNameInput("");
-        setTimeout(() => {
-          closeAddModal();
-        }, 1200);
       } catch (e) {
-        page.setAddStatus("error");
-        page.setAddMessage(
+        attempt.error(
           t("common.shared.token.importFailedMsg", "导入失败: {{error}}").replace(
             "{{error}}",
             String(e).replace(/^Error:\s*/, ""),
@@ -2640,6 +2665,7 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
         return;
       }
 
+      const attempt = page.beginAddAttempt();
       setImporting(true);
       setTokenImportProgress({ current: 0, total: payloads.length });
       page.setAddStatus("loading");
@@ -2674,9 +2700,9 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
           const secret = account.two_factor_secret?.trim();
           return secret ? [{ secret, accountName: account.email, remark: account.account_note }] : [];
         })).then(setSavedMfaRecords);
+        const warnings = await notifyImportedAccounts(imported);
         await fetchAccounts();
         await assignCodexAccountsToTargetGroup(imported);
-        const warnings = await notifyImportedAccounts(imported);
         let addedToService = false;
         try {
           const accountIdsToSync = resolveImportedCodexAccountIdsForLocalAccess(
@@ -2702,21 +2728,17 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
           }));
         }
         if (warnings.length) {
-          page.setAddStatus("error");
-          page.setAddMessage(warnings.join("\n"));
+          attempt.error(warnings.join("\n"));
           return;
         }
         guideAdded("codex", imported);
-        page.setAddStatus("success");
-        page.setAddMessage(t("common.shared.token.importSuccessMsg", { count: imported.length }));
-        if (addedToService) {
-          closeAddModal();
-        } else {
-          setTimeout(() => closeAddModal(), 1200);
-        }
+        attempt.success(
+          t("common.shared.token.importSuccessMsg", { count: imported.length }),
+          addedToService ? undefined : closeAddModal,
+        );
+        if (addedToService && attempt.isCurrent()) closeAddModal();
       } catch (e) {
-        page.setAddStatus("error");
-        page.setAddMessage(
+        attempt.error(
           t("common.shared.token.importFailedMsg", "导入失败: {{error}}").replace(
             "{{error}}",
             String(e).replace(/^Error:\s*/, ""),
@@ -3066,7 +3088,7 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
 
     const shouldAutoRefreshApiKeyUsage = useCallback(
       (account: CodexAccount, provider?: CodexModelProvider | null): boolean => {
-        if (!canRefreshApiKeyUsage(account, provider)) {
+        if (isImportedCodexUsagePending(account) || !canRefreshApiKeyUsage(account, provider)) {
           return false;
         }
         const state = apiKeyUsageMap[account.id];
@@ -3127,24 +3149,22 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
     }, [apiKeyUsageMap]);
 
     useEffect(() => {
-      let active = true;
       let running = false;
-      const refresh = async () => {
-        if (document.hidden || running) return;
+      const refresh = async (canContinue: () => boolean) => {
+        if (running) return;
         running = true;
-        const cache = readCodexApiKeyUsageCache();
-        const remoteAccounts = accounts.filter(account => cache[account.id]?.summary?.cockpit);
-        let index = 0;
         try {
+          const cache = readCodexApiKeyUsageCache();
+          const remoteAccounts = accounts.filter(account => cache[account.id]?.summary?.cockpit);
+          let index = 0;
           await Promise.all(Array.from({ length: 2 }, async () => {
-            while (active && !document.hidden && index < remoteAccounts.length) {
+            while (canContinue() && index < remoteAccounts.length) {
               await refreshApiKeyUsage(remoteAccounts[index++]);
             }
           }));
         } finally { running = false; }
       };
-      const timer = window.setInterval(() => { void refresh().catch(() => {}); }, 30_000);
-      return () => { active = false; window.clearInterval(timer); };
+      return subscribeVisibleInterval((canContinue) => { void refresh(canContinue).catch(() => {}); }, 30_000);
     }, [accounts, refreshApiKeyUsage]);
 
     useEffect(() => {
@@ -3302,7 +3322,6 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
     handleLaunchCodexCli,
     handleLaunchLocalAccessCli,
     handleOAuthBindingQuotaReserveToggle,
-    handleOpenProviderLink,
     handleReauthorizeOAuthBinding,
     handleResumeBatchImport,
     handleSelectApiProviderPreset,
@@ -3315,6 +3334,9 @@ export function useCodexAccountsAccessController(context: CodexAccountsAccessCon
     handleSubmitOAuthBinding,
     handleSubmitQuickSwitch,
     handleSwitch,
+    openAccountLaunchPreview,
+    launchPreviewEnvironmentId,
+    launchPreviewCliIntent,
     handleTokenImport,
     handleLaunchPreviewInstanceChange,
     launchPreviewInstanceId,

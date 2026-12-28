@@ -39,6 +39,7 @@ test('builds a portable archive with the executable, resources and loader DLL', 
   assert.match(archive, /AI\.Account\.Manager_1\.2\.3_x64-portable\/cockpit-cli-bundled\.exe/);
   assert.match(archive, /AI\.Account\.Manager_1\.2\.3_x64-portable\/resources\/sidecar\.exe/);
   assert.match(archive, /AI\.Account\.Manager_1\.2\.3_x64-portable\/README\.txt/);
+  assert.match(archive, /AI\.Account\.Manager_1\.2\.3_x64-portable\/cockpit-portable/);
   assert.doesNotMatch(archive, /cockpit-cliproxy/);
   for (const name of Object.values(resources)) {
     assert.ok(archive.includes('AI.Account.Manager_1.2.3_x64-portable/' + name), name);

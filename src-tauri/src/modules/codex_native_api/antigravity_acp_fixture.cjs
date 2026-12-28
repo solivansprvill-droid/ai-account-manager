@@ -308,6 +308,15 @@ readline.createInterface({ input: process.stdin }).on('line', async (line) => {
         notify('agent_message_chunk', { content: { type: 'text', text: answerText } });
         return answer(id, { stopReason: 'end_turn' });
       }
+      if (prompt.includes('executor fixture')) {
+        for (const text of ['agent executor error: generating and executing: ',
+            'unknown model key MODEL_PLACEHOLDER_M535: model not found',
+            ...(prompt.includes('executor fixture example') ? ['. This is an example.'] : [])]) {
+          notify('agent_message_chunk', { content: { type: 'text', text } });
+          await new Promise(resolve => setTimeout(resolve, 65));
+        }
+        return answer(id, { stopReason: 'end_turn' });
+      }
       if (prompt.includes('split notice') && process.env.COCKPIT_FIXTURE_ACCOUNT === 'fixture-account') {
         for (const text of [' ⚠ Individual quota ', 'reached. Please upgrade your subscription to increase your limits. ', 'Resets in 22h23m5s. ']) {
           notify('agent_message_chunk', { content: { type: 'text', text } });
@@ -349,6 +358,19 @@ readline.createInterface({ input: process.stdin }).on('line', async (line) => {
         notify('usage_update', { used: 9200, size: 10000 });
         notify('agent_message_chunk', { content: { type: 'text', text: 'near limit' } });
         return answer(id, { stopReason: 'end_turn' });
+      }
+      if (prompt.includes('accounting handoff fixture')) {
+        for (const [message, input] of [['first', 10], ['second', 15]]) {
+          const step = { _meta: { 'codebuddy.ai/messageId': message,
+            usage: { prompt_tokens: input, completion_tokens: 2 } } };
+          notify('usage_update', step);
+          notify('usage_update', step);
+          await callCodexTool('exec_command', { cmd: message });
+        }
+        notify('usage_update', { _meta: { 'codebuddy.ai/messageId': 'final',
+          usage: { prompt_tokens: 18, completion_tokens: 3 } } });
+        notify('agent_message_chunk', { content: { type: 'text', text: 'accounted' } });
+        return answer(id, { stopReason: 'end_turn', usage: { input_tokens: 43, output_tokens: 7 } });
       }
       if (prompt.includes('many delegated calls')) {
         for (let index = 0; index < 300; index++) {
@@ -422,6 +444,15 @@ readline.createInterface({ input: process.stdin }).on('line', async (line) => {
         notify('agent_message_chunk', {content:{type:'text',text:'plete{title="已核对页面"}\n\nscreen checked'}});
         writeState(stored);
         return answer(id,{stopReason:'end_turn'});
+      }
+      if (prompt.includes('collaboration loopback fixture')) {
+        // Address only this isolated Codex CLI's own root. No child or remote model is needed.
+        const message = 'review fixture: compare main with origin/main\n保留未提交的文件';
+        const result = await callCodexTool('collaboration.send_message', {target: '/root', message});
+        const delivered = typeof result === 'string' && result.includes('Message Type: MESSAGE')
+          && result.split(message).length === 2;
+        notify('agent_message_chunk', {content: {type: 'text', text: delivered ? 'received task once' : 'missing or repeated task'}});
+        return answer(id, {stopReason: 'end_turn'});
       }
       if (prompt.includes('discovered agents fixture')) {
         const page = JSON.parse(await callCodexTool('tool_search', { query: 'spawn_agent' }));

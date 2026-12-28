@@ -26,7 +26,7 @@ export interface ClaudeApiProviderPreset {
 
 export const CLAUDE_API_PROVIDER_CUSTOM_ID = 'custom';
 export const CLAUDE_APIKEY_FUN_PROVIDER_ID = 'apikey_fun';
-export const CLAUDE_APIKEY_FUN_BASE_URL = APIKEY_FUN_GLOBAL_ENDPOINT;
+export { APIKEY_FUN_GLOBAL_ENDPOINT as CLAUDE_APIKEY_FUN_BASE_URL };
 
 const CLAUDE_MODEL_ENV_KEYS = [
   'ANTHROPIC_MODEL',

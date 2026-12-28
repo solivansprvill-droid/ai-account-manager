@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 import { topRightAds, announcements } from '../announcements.json';
-import { PRODUCT_NAME, RELEASES_URL, UPDATER_ENABLED, hasPublishedRelease, scheduleUpdateChecks } from '../src/utils/distribution';
+import { PRODUCT_NAME, RELEASES_URL, UPDATER_ENABLED, hasPublishedRelease, scheduleUpdateChecks, newerDistributionVersion, fetchDistributionVersion } from '../src/utils/distribution';
 import { resolveUpdaterDownloadUrl } from '../src/utils/updaterReleaseNotes';
 import { isTopPromoAdVisibleOnPage } from '../src/utils/topPromoTargeting';
 
 test('only published versions link to a tag of this distribution', () => {
-  const current = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8')).version;
-  assert.equal(hasPublishedRelease(current), true);
-  assert.equal(resolveUpdaterDownloadUrl(current), RELEASES_URL + '/tag/v' + current);
+  assert.equal(hasPublishedRelease('1.6.4'), true);
+  assert.equal(resolveUpdaterDownloadUrl('1.6.4'), RELEASES_URL + '/tag/v1.6.4');
+  assert.equal(resolveUpdaterDownloadUrl('1.6.4', { url: 'https://example.org/upstream.exe' }), RELEASES_URL + '/tag/v1.6.4');
   assert.equal(resolveUpdaterDownloadUrl(' 1.6.3 '), RELEASES_URL + '/tag/v1.6.3');
   assert.equal(resolveUpdaterDownloadUrl(' 1.6.2 '),
     'https://github.com/solivansprvill-droid/ai-account-manager/releases/tag/v1.6.2');
@@ -19,7 +19,42 @@ test('only published versions link to a tag of this distribution', () => {
   }
 });
 
-test('manual builds schedule no updates, automatic builds clean up the hourly timer', t => {
+const stable = (version: string) => ({
+  tag_name: 'v' + version, html_url: RELEASES_URL + '/tag/v' + version,
+  draft: false, prerelease: false, published_at: '2026-12-20T10:00:00Z',
+});
+
+test('only a strictly newer stable release of this repository enables the update button', () => {
+  assert.equal(newerDistributionVersion(stable('1.10.0'), '1.9.9'), '1.10.0');
+  assert.equal(newerDistributionVersion(stable('1.7.2'), '1.7.1'), '1.7.2');
+  for (const version of ['1.7.1', '1.6.4', '0.99.1', '2.0.0-rc.1', '1.7', '1.7.2/foo', '01.8.0', '']) {
+    assert.equal(newerDistributionVersion(stable(version), '1.7.1'), null, version);
+  }
+  for (const invalid of [null, {}, { draft: true }, { prerelease: true }, { published_at: null },
+    { html_url: 'https://github.com/jlcodes99/cockpit-tools/releases/tag/v2.0.0' },
+    { html_url: RELEASES_URL + '/tag/v2.0.1' }, { tag_name: 'main' }]) {
+    const data = invalid && Object.keys(invalid).length ? { ...stable('2.0.0'), ...invalid } : invalid;
+    assert.equal(newerDistributionVersion(data, '1.7.1'), null, JSON.stringify(data));
+  }
+});
+
+test('release request is anonymous, pinned, and fails closed on errors', async t => {
+  const signal = new AbortController().signal;
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () => Response.json(stable('9.0.0')));
+  assert.equal(await fetchDistributionVersion(signal), '9.0.0');
+  const [url, options] = fetchMock.mock.calls[0].arguments;
+  assert.equal(url, 'https://api.github.com/repos/solivansprvill-droid/ai-account-manager/releases/latest');
+  assert.equal(options?.redirect, 'error');
+  assert.equal(options?.credentials, 'omit');
+  for (const status of [403, 404, 429, 500]) {
+    fetchMock.mock.mockImplementationOnce(async () => Response.json(stable('9.0.0'), { status }));
+    assert.equal(await fetchDistributionVersion(signal), null);
+  }
+  fetchMock.mock.mockImplementationOnce(async () => { throw new Error('offline'); });
+  assert.equal(await fetchDistributionVersion(signal), null);
+});
+
+test('disabled checks do nothing, enabled checks clean up the hourly timer', t => {
   t.mock.timers.enable({ apis: ['setInterval'] });
   const calls: string[] = [];
   const check = async (source: string) => { calls.push(source); };

@@ -3,8 +3,12 @@ import { OrcaNativeSettingsPanel } from '../../components/orca/OrcaNativeSetting
 import type { SettingsGeneralPanelProps } from '../SettingsGeneralPanel';
 import { PlatformSettingsSection } from './PlatformSettingsSection';
 
-export function SettingsOrcaPlatformPanel(props: SettingsGeneralPanelProps) {
+export function SettingsOrcaPlatformPanel(
+  props: SettingsGeneralPanelProps & { active?: boolean; keepMounted?: boolean },
+) {
   const {
+    active,
+    keepMounted,
     getResetLabelByTarget,
     handlePickAppPath,
     handleResetAppPath,
@@ -16,25 +20,25 @@ export function SettingsOrcaPlatformPanel(props: SettingsGeneralPanelProps) {
   } = props;
 
   return (
-    <PlatformSettingsSection platformId="orca" order={platformSettingsOrder.orca}>
-      <div className="group-title">{t('settings.general.orcaTitle')}</div>
+    <PlatformSettingsSection platformId="orca" order={platformSettingsOrder.orca} active={active} keepMounted={keepMounted}>
       <div className="settings-group">
         <OrcaNativeSettingsPanel />
 
-        <div className="settings-row">
+        <div className="settings-row orca-launch-path">
           <div className="row-label">
             <div className="row-title">{t('settings.general.orcaAppPath')}</div>
             <div className="row-desc">{t('settings.general.orcaAppPathDesc')}</div>
           </div>
           <div className="row-control row-control--grow">
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', width: '100%' }}>
-              <input
-                type="text"
-                className="settings-input settings-input--path"
-                value={orcaAppPath}
-                placeholder={t('settings.general.codexAppPathPlaceholder')}
-                onChange={(e) => setOrcaAppPath(e.target.value)}
-              />
+            <input
+              type="text"
+              className="settings-input settings-input--path"
+              value={orcaAppPath}
+              title={orcaAppPath}
+              placeholder={t('settings.general.codexAppPathPlaceholder')}
+              onChange={(e) => setOrcaAppPath(e.target.value)}
+            />
+            <div className="orca-launch-path-actions">
               <button
                 type="button"
                 className="btn btn-secondary"

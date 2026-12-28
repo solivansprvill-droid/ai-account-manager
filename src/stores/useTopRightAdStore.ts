@@ -22,36 +22,30 @@ function normalizeTopRightAdState(state: TopRightAdState): TopRightAdState {
   };
 }
 
-export const useTopRightAdStore = create<TopRightAdStoreState>((set, get) => ({
-  state: EMPTY_STATE,
-  loading: false,
-  initialized: false,
-
-  fetchState: async () => {
+export const useTopRightAdStore = create<TopRightAdStoreState>((set, get) => {
+  let latestRead = 0;
+  const refresh = async (force: boolean) => {
+    const request = ++latestRead;
     set({ loading: true });
     try {
-      const nextState = normalizeTopRightAdState(await getTopRightAdState());
-      set({ state: nextState, loading: false, initialized: true });
-      return nextState;
+      const result = await (force ? forceRefreshTopRightAdState() : getTopRightAdState());
+      if (request !== latestRead) return get().state;
+      const state = normalizeTopRightAdState(result);
+      set({ state, loading: false, initialized: true });
+      return state;
     } catch (error) {
+      if (request !== latestRead) return get().state;
       console.error('加载右上角广告位失败:', error);
-      const currentState = get().state;
-      set({ state: currentState, loading: false, initialized: true });
-      return currentState;
+      set({ loading: false, initialized: true });
+      return get().state;
     }
-  },
+  };
 
-  forceRefreshState: async () => {
-    set({ loading: true });
-    try {
-      const nextState = normalizeTopRightAdState(await forceRefreshTopRightAdState());
-      set({ state: nextState, loading: false, initialized: true });
-      return nextState;
-    } catch (error) {
-      console.error('强制刷新右上角广告位失败:', error);
-      const currentState = get().state;
-      set({ state: currentState, loading: false, initialized: true });
-      return currentState;
-    }
-  },
-}));
+  return {
+    state: EMPTY_STATE,
+    loading: false,
+    initialized: false,
+    fetchState: () => refresh(false),
+    forceRefreshState: () => refresh(true),
+  };
+});
